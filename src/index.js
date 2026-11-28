@@ -1,9 +1,14 @@
 // maps.flisk.si: a free map in the browser, like Google Maps, built on open data.
 //   GET /            the map. ?q= searches on load, ?place=lat,lon&name=&address= opens a place, #map=zoom/lat/lon is the view.
 //   GET /api/route   ?profile=car|bike|foot&from=lon,lat&to=lon,lat  ->  { distance, duration, geometry, steps }
+//   POST /mcp        a read-only MCP server (JSON-RPC 2.0): get_directions, find_place, map_link. Inputs there are lat,lon.
+//   GET /icon-512.png  the 512x512 icon (a static file in public/, made by scripts/make-icon.js).
 // Static files (public/app.js, public/app.css) are served by the assets binding before this Worker runs.
 // The search box is search.flisk.si/embed in a frame; places and "what is here" come from search.flisk.si's API.
 // Map tiles: OpenFreeMap (free, no key). Satellite: Esri World Imagery. Routes: FOSSGIS OSRM (routing.openstreetmap.de).
+
+import { handleMcp } from './mcp.js';
+import { product } from './mcp-tools.js';
 
 export const MAPLIBRE = {
   js: 'https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js',
@@ -126,6 +131,10 @@ async function route(url, { fetch = globalThis.fetch, cache = globalThis.caches?
 
 export async function handle(request, env = {}, deps = {}) {
   const url = new URL(request.url);
+  if (url.pathname === '/mcp') {
+    const o = origins(env);
+    return handleMcp(request, product, { fetch: deps.fetch || globalThis.fetch, cache: deps.cache === undefined ? globalThis.caches?.default : deps.cache, origins: o, route, lonLat, shapeRoute });
+  }
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } });
   const o = origins(env);
   if (url.pathname === '/') {

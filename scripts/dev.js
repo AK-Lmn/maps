@@ -7,7 +7,7 @@ Bun.serve({
   port,
   async fetch(req) {
     const path = new URL(req.url).pathname;
-    if (/^\/[\w.-]+\.(js|css)$/.test(path)) {
+    if (/^\/[\w.-]+\.(js|css|png|ico)$/.test(path)) {
       const f = Bun.file(new URL(`.${path}`, pub));
       if (await f.exists()) return new Response(f);
     }

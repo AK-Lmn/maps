@@ -6,7 +6,20 @@ A free map in the browser, like Google Maps, on open data. A Cloudflare Worker p
 - Search: the box is `search.flisk.si/embed` in a frame; a picked place comes back by `postMessage` (origin checked both ways).
 - Click a place or anywhere on the map for a place card: Directions, Share, Search (search.flisk.si) and Ask (advanced search on chat.flisk.si).
 - Directions by car, bike or on foot: `/api/route`, proxied to FOSSGIS OSRM (routing.openstreetmap.de) and cached.
+- Claude: `POST /mcp` is a read-only MCP server, see "Use it from Claude" below.
 - Links: `?q=` searches on load, `?place=lat,lon&name=` opens a place, `#map=zoom/lat/lon` keeps the view.
+
+## Use it from Claude
+
+A read-only MCP server (no sign-in, nothing stored) at `https://maps.flisk.si/mcp`:
+
+- `get_directions`: distance, duration and turn-by-turn steps between two places by car, bike or on foot. `from` and `to` are place names or `lat,lon` coordinates (latitude first).
+- `find_place`: search places by name or address, each with a maps.flisk.si link.
+- `map_link`: a maps.flisk.si link that opens a given `lat`, `lon`.
+
+```bash
+claude mcp add --transport http flisk-maps https://maps.flisk.si/mcp
+```
 
 ```bash
 bun test
