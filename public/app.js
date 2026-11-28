@@ -212,7 +212,7 @@
     }
     if (pickingStart && current) {
       from = { name: f ? p.name : `${fmt(p.lat)}, ${fmt(p.lon)}`, lon: p.lon, lat: p.lat };
-      if (!f) nameStart(from);
+      if (!f) void nameStart(from); // fills in the address when it comes; failures keep the coordinates
       return directions();
     }
     select(p, { lookup: true });
@@ -263,7 +263,7 @@
       const pl = (await r.json()).places?.[0];
       if (!pl) return renderDir(`<div class="err">No place found for “${esc(q)}”</div>`);
       from = { name: pl.name, lon: +pl.lon, lat: +pl.lat };
-      directions();
+      void directions();
     } catch {
       renderDir('<div class="err">Search failed, try again</div>');
     }
@@ -271,7 +271,7 @@
   panel.addEventListener('submit', (e) => {
     if (!e.target.matches('form.from')) return;
     e.preventDefault();
-    typedStart(new FormData(e.target).get('from') || '');
+    void typedStart(new FormData(e.target).get('from') || '');
   });
 
   async function directions() {
@@ -369,6 +369,6 @@
     const name = u.get('name');
     // Fly when the link has no view, or when its view does not show the place (a reload during the fly-to).
     const inView = hadView && map.getBounds().contains([lon, lat]);
-    select(clean({ name: name || 'Dropped pin', address: u.get('address') || '', kind: u.get('kind') || '', osm: u.get('osm') || '', lat, lon }), { fly: !inView, lookup: !name });
+    void select(clean({ name: name || 'Dropped pin', address: u.get('address') || '', kind: u.get('kind') || '', osm: u.get('osm') || '', lat, lon }), { fly: !inView, lookup: !name });
   }
 })();
