@@ -1,0 +1,250 @@
+// maps.flisk.si in the browser: MapLibre + OpenFreeMap, a place card, directions, satellite, and the search bar
+// (search.flisk.si/embed in a frame) that sends us the place the user picked.
+(() => {
+  const C = window.FLISK_MAPS;
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const svg = (d, s = 20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const I = {
+    dir: svg('<path d="M12 2 22 12 12 22 2 12z"/><path d="M9 13v-2h5l-2-2m2 2-2 2"/>'),
+    share: svg('<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/>'),
+    search: svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>'),
+    sparkle: svg('<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>'),
+    pin: svg('<path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/>'),
+    copy: svg('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>', 18),
+    x: svg('<path d="M18 6 6 18M6 6l12 12"/>'),
+    car: svg('<path d="M5 17h14M6 17v2M18 17v2M4 13l2-6h12l2 6v4H4z"/><circle cx="8" cy="14" r="1"/><circle cx="16" cy="14" r="1"/>', 18),
+    bike: svg('<circle cx="6" cy="16" r="4"/><circle cx="18" cy="16" r="4"/><path d="M6 16l4-8h5l3 8M10 8l2 8"/>', 18),
+    foot: svg('<circle cx="13" cy="4" r="2"/><path d="m9 22 2-7 3 3v4M8 12l3-4 4 2 3 3M11 8l-1 5"/>', 18),
+    back: svg('<path d="M15 18l-6-6 6-6"/>', 18),
+  };
+
+  const hadView = location.hash.includes('map='); // read before MapLibre writes its own hash
+  const SAT = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+  const map = new maplibregl.Map({
+    container: 'map',
+    style: 'https://tiles.openfreemap.org/styles/liberty',
+    center: [14.5058, 46.0569],
+    zoom: 12,
+    hash: 'map',
+    attributionControl: { compact: true, customAttribution: 'Search by <a href="https://photon.komoot.io">Photon</a> · Routes by <a href="https://routing.openstreetmap.de">FOSSGIS</a>' },
+  });
+  map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
+  const geo = new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: false, showAccuracyCircle: true });
+  map.addControl(geo, 'bottom-right');
+  map.addControl(new maplibregl.ScaleControl(), 'bottom-left');
+  let me = null; // the user's last known position [lon, lat]
+  geo.on('geolocate', (e) => (me = [e.coords.longitude, e.coords.latitude]));
+
+  const toast = (t) => {
+    const d = document.createElement('div');
+    d.className = 'toast';
+    d.textContent = t;
+    $('#app').appendChild(d);
+    setTimeout(() => d.remove(), 2200);
+  };
+
+  // ---- the search frame ----
+  const frame = $('#sb');
+  const toFrame = (m) => frame.contentWindow?.postMessage({ source: 'flisk-maps', ...m }, C.search);
+  const sendCenter = () => {
+    const c = map.getCenter();
+    toFrame({ type: 'center', lat: c.lat, lon: c.lng });
+  };
+  frame.addEventListener('load', sendCenter);
+  map.on('moveend', sendCenter);
+  window.addEventListener('message', (e) => {
+    if (e.origin !== C.search || !e.data || e.data.source !== 'flisk-search') return;
+    const d = e.data;
+    if (d.type === 'height' && Number.isFinite(d.h)) frame.style.height = `${Math.min(Math.max(d.h, 48), 560)}px`;
+    if (d.type === 'place' && d.place && Number.isFinite(d.place.lat) && Number.isFinite(d.place.lon)) select(clean(d.place), { fly: true });
+    if (d.type === 'clear') close();
+  });
+  const clean = (p) => ({ name: String(p.name || 'Dropped pin').slice(0, 120), address: String(p.address || '').slice(0, 200), kind: String(p.kind || '').slice(0, 40), lat: +p.lat, lon: +p.lon });
+
+  // ---- the selected place ----
+  const marker = new maplibregl.Marker({ color: '#ea4335' });
+  const start = new maplibregl.Marker({ color: '#5f6368', scale: 0.7 });
+  let current = null;
+  const panel = $('#panel');
+  const fmt = (n) => n.toFixed(5);
+  const placeLink = (p) => `${C.self}/?place=${fmt(p.lat)},${fmt(p.lon)}&name=${encodeURIComponent(p.name)}${p.address ? `&address=${encodeURIComponent(p.address)}` : ''}#map=${Math.max(15, Math.round(map.getZoom()))}/${fmt(p.lat)}/${fmt(p.lon)}`;
+  const chatLink = (q) => `${C.chat}/?mode=search&q=${encodeURIComponent(q)}`;
+
+  function renderPlace(p) {
+    const what = p.address ? `${p.name}, ${p.address}` : p.name;
+    panel.innerHTML = `<div class="ph"><h1>${esc(p.name)}</h1><div class="kind">${esc(p.kind || 'Place')}</div><button class="ib x" data-a="close" aria-label="Close">${I.x}</button></div>
+<div class="acts"><button class="act main" data-a="dir"><span>${I.dir}</span>Directions</button><button class="act" data-a="share"><span>${I.share}</span>Share</button><a class="act" target="_blank" rel="noopener" href="${esc(`${C.search}/?q=${encodeURIComponent(what)}`)}"><span>${I.search}</span>Search</a><a class="act adv" target="_blank" rel="noopener" href="${esc(chatLink(`Tell me about ${what}`))}" title="Advanced search with chat.flisk.si"><span>${I.sparkle}</span>Ask</a></div>
+<div class="rows">${p.address ? `<div class="row">${I.pin}<span>${esc(p.address)}</span></div>` : ''}<div class="row">${svg('<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>')}<span>${fmt(p.lat)}, ${fmt(p.lon)}</span><button class="ib" data-a="copy" aria-label="Copy coordinates">${I.copy}</button></div></div>
+<div class="note">Map data © OpenStreetMap contributors</div>`;
+    panel.hidden = false;
+  }
+
+  async function select(p, { fly = false, lookup = false } = {}) {
+    current = p;
+    pickingStart = false;
+    clearRoute();
+    marker.setLngLat([p.lon, p.lat]).addTo(map);
+    if (fly) map.flyTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 15), essential: true, offset: window.innerWidth > 640 ? [210, 0] : [0, -window.innerHeight * 0.2] }); // keep the pin out from under the card
+    renderPlace(p);
+    if (lookup) {
+      try {
+        const r = await fetch(`${C.search}/api/reverse?lat=${fmt(p.lat)}&lon=${fmt(p.lon)}`);
+        const j = await r.json();
+        if (current !== p || !j.place) return;
+        const near = clean({ ...j.place, lat: p.lat, lon: p.lon });
+        if (p.name !== 'Dropped pin') near.name = p.name; // a name the map itself showed wins
+        if (!near.address && j.place.name !== near.name) near.address = j.place.name;
+        current = near;
+        renderPlace(near);
+      } catch {}
+    }
+  }
+
+  function close() {
+    current = null;
+    pickingStart = false;
+    panel.hidden = true;
+    panel.innerHTML = '';
+    marker.remove();
+    clearRoute();
+  }
+
+  // A click on the map: a named point of interest under the cursor wins, else what is at that point.
+  // While directions are open, a click sets the start instead.
+  let pickingStart = false;
+  map.on('click', (e) => {
+    const f = map.queryRenderedFeatures(e.point).find((x) => x.layer.type === 'symbol' && x.properties?.name && x.geometry?.type === 'Point');
+    let p;
+    if (f) {
+      const [lon, lat] = f.geometry.coordinates;
+      const kind = String(f.properties.class || f.properties.subclass || '').replace(/_/g, ' ');
+      p = clean({ name: f.properties.name, kind: kind && kind[0].toUpperCase() + kind.slice(1), lat, lon });
+    } else {
+      p = clean({ name: 'Dropped pin', lat: e.lngLat.lat, lon: e.lngLat.lng });
+    }
+    if (pickingStart && current) {
+      from = { name: f ? p.name : `${fmt(p.lat)}, ${fmt(p.lon)}`, lon: p.lon, lat: p.lat };
+      return directions();
+    }
+    select(p, { lookup: true });
+  });
+  map.on('mousemove', (e) => {
+    const hit = map.queryRenderedFeatures(e.point).some((x) => x.layer.type === 'symbol' && x.properties?.name && x.geometry?.type === 'Point');
+    map.getCanvas().style.cursor = hit ? 'pointer' : '';
+  });
+
+  // ---- directions ----
+  let mode = 'car';
+  let from = null; // { name, lon, lat }
+  const ROUTE = 'route';
+  function clearRoute() {
+    start.remove();
+    if (map.getSource(ROUTE)) map.getSource(ROUTE).setData({ type: 'FeatureCollection', features: [] });
+  }
+  const km = (m) => (m >= 1000 ? `${(m / 1000).toFixed(m >= 10000 ? 0 : 1)} km` : `${Math.round(m / 10) * 10} m`);
+  const mins = (s) => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : `${Math.max(1, Math.round(s / 60))} min`);
+
+  function renderDir(body) {
+    const p = current;
+    panel.innerHTML = `<div class="dir"><button class="back" data-a="back">${I.back}${esc(p.name)}</button>
+<div class="modes">${['car', 'bike', 'foot'].map((m) => `<button data-mode="${m}" class="${m === mode ? 'on' : ''}">${I[m]}${{ car: 'Drive', bike: 'Cycle', foot: 'Walk' }[m]}</button>`).join('')}</div>
+<div class="ends"><span class="dot"></span><span class="end">${esc(from ? from.name : 'Choose a start: your location or a click on the map')}</span><button class="ib" data-a="me" title="Start from your location" aria-label="Start from your location">${svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>', 18)}</button><span class="dot to"></span><span class="end">${esc(p.name)}</span><span></span></div>${body || ''}</div>`;
+    panel.hidden = false;
+  }
+
+  async function directions() {
+    if (!current) return;
+    if (!from && me) from = { name: 'Your location', lon: me[0], lat: me[1] };
+    renderDir(from ? '<div class="sum">Finding the best route…</div>' : '<div class="note" style="padding:8px 0">Tap the location button, or click the map where you start.</div>');
+    if (!from) return;
+    start.setLngLat([from.lon, from.lat]).addTo(map);
+    const dest = current;
+    try {
+      const r = await fetch(`/api/route?profile=${mode}&from=${fmt(from.lon)},${fmt(from.lat)}&to=${fmt(dest.lon)},${fmt(dest.lat)}`);
+      const j = await r.json();
+      if (current !== dest) return;
+      if (!r.ok) return renderDir(`<div class="err">${esc(j.error || 'No route found')}</div>`);
+      map.getSource(ROUTE).setData({ type: 'Feature', geometry: j.geometry, properties: {} });
+      const b = new maplibregl.LngLatBounds();
+      j.geometry.coordinates.forEach((c) => b.extend(c));
+      map.fitBounds(b, { padding: { top: 60, bottom: 60, left: window.innerWidth > 640 ? 440 : 40, right: 60 }, maxZoom: 16 });
+      renderDir(`<div class="sum"><b>${mins(j.duration)}</b><small>${km(j.distance)}</small></div><ol class="steps">${j.steps.map((s) => `<li><span>${esc(s.text)}</span><small>${s.distance ? km(s.distance) : ''}</small></li>`).join('')}</ol>`);
+    } catch {
+      renderDir('<div class="err">Routing failed, try again</div>');
+    }
+  }
+
+  map.on('load', () => {
+    map.addSource(ROUTE, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+    map.addLayer({ id: 'route-casing', type: 'line', source: ROUTE, layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#1967d2', 'line-width': 9 } });
+    map.addLayer({ id: 'route-line', type: 'line', source: ROUTE, layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#4285f4', 'line-width': 6 } });
+    openFromUrl();
+  });
+
+  panel.addEventListener('click', async (e) => {
+    const m = e.target.closest('[data-mode]');
+    if (m) {
+      mode = m.dataset.mode;
+      return directions();
+    }
+    const a = e.target.closest('[data-a]')?.dataset.a;
+    if (a === 'close') close();
+    if (a === 'dir') {
+      pickingStart = true;
+      directions();
+    }
+    if (a === 'back') {
+      pickingStart = false;
+      clearRoute();
+      renderPlace(current);
+    }
+    if (a === 'me') {
+      if (me) {
+        from = { name: 'Your location', lon: me[0], lat: me[1] };
+        directions();
+      } else {
+        geo.trigger();
+        geo.once('geolocate', () => directions());
+      }
+    }
+    if (a === 'copy' && current) {
+      await navigator.clipboard?.writeText(`${fmt(current.lat)}, ${fmt(current.lon)}`).catch(() => {});
+      toast('Coordinates copied');
+    }
+    if (a === 'share' && current) {
+      const url = placeLink(current);
+      if (navigator.share) navigator.share({ title: current.name, url }).catch(() => {});
+      else {
+        await navigator.clipboard?.writeText(url).catch(() => {});
+        toast('Link copied');
+      }
+    }
+  });
+  // ---- satellite ----
+  let sat = false;
+  $('#layer').addEventListener('click', () => {
+    sat = !sat;
+    if (sat && !map.getSource('sat')) {
+      map.addSource('sat', { type: 'raster', tiles: [SAT], tileSize: 256, maxzoom: 19, attribution: 'Imagery © Esri, Maxar, Earthstar Geographics' });
+      const firstSymbol = map.getStyle().layers.find((l) => l.type === 'symbol')?.id;
+      map.addLayer({ id: 'sat', type: 'raster', source: 'sat' }, firstSymbol);
+    }
+    if (map.getLayer('sat')) map.setLayoutProperty('sat', 'visibility', sat ? 'visible' : 'none');
+    $('#layer .thumb').className = `thumb ${sat ? 'std' : 'sat'}`;
+    $('#layer .lbl').textContent = sat ? 'Map' : 'Satellite';
+    $('#layer').setAttribute('aria-label', sat ? 'Switch to map' : 'Switch to satellite');
+  });
+
+  // ---- links: ?place=lat,lon&name=&address= opens a place ----
+  function openFromUrl() {
+    const u = new URLSearchParams(location.search);
+    const m = /^(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/.exec(u.get('place') || '');
+    if (!m) return;
+    const lat = +m[1];
+    const lon = +m[2];
+    if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return;
+    const name = u.get('name');
+    select(clean({ name: name || 'Dropped pin', address: u.get('address') || '', lat, lon }), { fly: !hadView, lookup: !name });
+  }
+})();

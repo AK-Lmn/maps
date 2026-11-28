@@ -1,0 +1,17 @@
+name = "flisk-maps"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+
+# maps.flisk.si on the flisk.si zone. No database, no KV, no secrets.
+routes = [{ pattern = "maps.flisk.si", custom_domain = true }]
+
+# public/app.js and public/app.css; everything else (/, /api/route) runs the Worker.
+[assets]
+directory = "./public"
+
+[vars]
+PUBLIC_ORIGIN = "https://maps.flisk.si"
+SEARCH_ORIGIN = "https://search.flisk.si"   # the search bar on the map is SEARCH_ORIGIN/embed; only its messages are trusted
+CHAT_ORIGIN = "https://chat.flisk.si"       # "Ask" (advanced search) opens chat.flisk.si/?mode=search&q=
+
+# Local: bunx wrangler@4 dev --port 8787 --var SEARCH_ORIGIN:http://localhost:8788 --var PUBLIC_ORIGIN:http://localhost:8787

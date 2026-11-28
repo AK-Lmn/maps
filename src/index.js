@@ -1,0 +1,141 @@
+// maps.flisk.si: a free map in the browser, like Google Maps, built on open data.
+//   GET /            the map. ?q= searches on load, ?place=lat,lon&name=&address= opens a place, #map=zoom/lat/lon is the view.
+//   GET /api/route   ?profile=car|bike|foot&from=lon,lat&to=lon,lat  ->  { distance, duration, geometry, steps }
+// Static files (public/app.js, public/app.css) are served by the assets binding before this Worker runs.
+// The search box is search.flisk.si/embed in a frame; places and "what is here" come from search.flisk.si's API.
+// Map tiles: OpenFreeMap (free, no key). Satellite: Esri World Imagery. Routes: FOSSGIS OSRM (routing.openstreetmap.de).
+
+export const MAPLIBRE = {
+  js: 'https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js',
+  jsSri: 'sha384-GfxBM9x46BaAFxtCq39Fxir8fNZ4VDnwgfi6Kzi5/F1tAFsm0amuuV8kd+Pxzuf/',
+  css: 'https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css',
+  cssSri: 'sha384-Nq6PQ+9vJPvw7U/VfDELyrWoGQMsy0gi6QShhaSrGzkpF5KkM40csg2leky+YMTd',
+};
+
+const origins = (env) => ({
+  self: String(env.PUBLIC_ORIGIN || 'https://maps.flisk.si').replace(/\/+$/, ''),
+  search: String(env.SEARCH_ORIGIN || 'https://search.flisk.si').replace(/\/+$/, ''),
+  chat: String(env.CHAT_ORIGIN || 'https://chat.flisk.si').replace(/\/+$/, ''),
+});
+
+export const csp = (search) =>
+  [
+    "default-src 'none'",
+    "script-src 'self' 'unsafe-inline' https://unpkg.com https://flisk.si https://flisk.sh",
+    "style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com",
+    'font-src https://fonts.gstatic.com',
+    'worker-src blob:',
+    'child-src blob:',
+    "img-src 'self' data: blob: https://flisk.si https://tiles.openfreemap.org https://server.arcgisonline.com",
+    `connect-src 'self' ${search} https://tiles.openfreemap.org https://server.arcgisonline.com https://analytics.flisk.si https://flisk.sh`,
+    `frame-src ${search}`,
+    "frame-ancestors 'none'",
+    "form-action 'none'",
+    "base-uri 'none'",
+  ].join('; ');
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const jsonScript = (v) => JSON.stringify(v).replace(/</g, '\\u003c');
+
+const FAVICON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z" fill="#ea4335"/><circle cx="12" cy="10" r="2.8" fill="#fff"/></svg>')}`;
+
+export function mapPage({ self, search, chat, q = '' }) {
+  const embed = `${search}/embed${q ? `?q=${encodeURIComponent(q)}` : ''}`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>maps.flisk.si: a free map of the world</title><meta name="description" content="maps.flisk.si: search places, get directions by car, bike or on foot, see satellite images. Free, no sign-in, open data."><link rel="canonical" href="${esc(self)}/"><link rel="icon" href="${FAVICON}"><link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap"><link rel="stylesheet" href="${MAPLIBRE.css}" integrity="${MAPLIBRE.cssSri}" crossorigin="anonymous"><link rel="stylesheet" href="/app.css"></head><body>
+<script src="https://flisk.si/assets/bar.js" data-product="Maps" data-icon="maps" data-accent="#ea4335" data-text="A free map: places, directions, satellite." defer></script>
+<div id="app"><div id="map" role="region" aria-label="Map"></div>
+<div id="side"><iframe id="sb" title="Search maps.flisk.si" src="${esc(embed)}" allow="clipboard-write"></iframe><section id="panel" hidden aria-live="polite"></section></div>
+<div id="layers"><button id="layer" type="button" aria-label="Switch to satellite" title="Satellite"><span class="thumb sat"></span><span class="lbl">Satellite</span></button></div>
+</div>
+<script>window.FLISK_MAPS=${jsonScript({ self, search, chat })}</script>
+<script src="${MAPLIBRE.js}" integrity="${MAPLIBRE.jsSri}" crossorigin="anonymous"></script>
+<script src="/app.js"></script></body></html>`;
+}
+
+const PROFILES = { car: 'routed-car', bike: 'routed-bike', foot: 'routed-foot' };
+
+// "lon,lat" -> [lon, lat], or null when it is not a real coordinate.
+export function lonLat(s) {
+  const m = /^\s*(-?\d{1,3}(?:\.\d+)?)\s*,\s*(-?\d{1,2}(?:\.\d+)?)\s*$/.exec(String(s ?? ''));
+  if (!m) return null;
+  const lon = Number(m[1]);
+  const lat = Number(m[2]);
+  return Math.abs(lon) <= 180 && Math.abs(lat) <= 90 ? [Math.round(lon * 1e5) / 1e5, Math.round(lat * 1e5) / 1e5] : null;
+}
+
+// One OSRM step -> a short sentence: "Turn left onto Slovenska cesta".
+export function stepText(s) {
+  const m = s?.maneuver || {};
+  const name = s?.name ? ` onto ${s.name}` : '';
+  const mod = m.modifier ? ` ${m.modifier}` : '';
+  switch (m.type) {
+    case 'depart':
+      return `Head ${m.bearing_after != null ? ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'][Math.round(m.bearing_after / 45) % 8] : 'out'}${s?.name ? ` on ${s.name}` : ''}`;
+    case 'arrive':
+      return 'Arrive at your destination';
+    case 'roundabout':
+    case 'rotary':
+      return `At the roundabout, take exit ${m.exit ?? ''}${name}`.replace(/\s+/g, ' ');
+    case 'merge':
+      return `Merge${mod}${name}`;
+    case 'fork':
+      return `Keep${mod} at the fork${name}`;
+    case 'end of road':
+      return `At the end of the road, turn${mod}${name}`;
+    case 'continue':
+    case 'new name':
+      return `Continue${mod === ' straight' ? '' : mod}${name}`;
+    default:
+      return `${m.modifier === 'straight' ? 'Go straight' : `Turn${mod}`}${name}`;
+  }
+}
+
+export function shapeRoute(j) {
+  const r = j?.routes?.[0];
+  if (j?.code !== 'Ok' || !r) return null;
+  const steps = (r.legs || []).flatMap((l) => l.steps || []).map((s) => ({ text: stepText(s), distance: Math.round(s.distance || 0) })).filter((s) => s.text);
+  return { distance: Math.round(r.distance), duration: Math.round(r.duration), geometry: r.geometry, steps: steps.slice(0, 200) };
+}
+
+const json = (data, status = 200, cache = 0) =>
+  new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'x-content-type-options': 'nosniff', 'cache-control': cache ? `public, max-age=${cache}` : 'no-store' } });
+
+async function route(url, { fetch = globalThis.fetch, cache = globalThis.caches?.default } = {}) {
+  const profile = PROFILES[url.searchParams.get('profile')] ? url.searchParams.get('profile') : 'car';
+  const a = lonLat(url.searchParams.get('from'));
+  const b = lonLat(url.searchParams.get('to'));
+  if (!a || !b) return json({ error: 'add ?from=lon,lat&to=lon,lat' }, 400);
+  const upstream = `https://routing.openstreetmap.de/${PROFILES[profile]}/route/v1/driving/${a.join(',')};${b.join(',')}?overview=full&geometries=geojson&steps=true`;
+  const key = new Request(`https://maps.flisk.si/cache/route/v1/${profile}/${a.join(',')};${b.join(',')}`);
+  try {
+    const hit = await cache?.match(key);
+    if (hit) return json(await hit.json(), 200, 3600);
+  } catch {}
+  let shaped = null;
+  try {
+    const r = await fetch(upstream, { headers: { 'user-agent': 'flisk-maps/1.0 (+https://maps.flisk.si)', accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
+    shaped = r.ok ? shapeRoute(await r.json()) : null;
+  } catch {}
+  if (!shaped) return json({ error: 'no route between these points' }, 404);
+  try {
+    await cache?.put(key, new Response(JSON.stringify(shaped), { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=86400' } }));
+  } catch {}
+  return json(shaped, 200, 3600);
+}
+
+export async function handle(request, env = {}, deps = {}) {
+  const url = new URL(request.url);
+  if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } });
+  const o = origins(env);
+  if (url.pathname === '/') {
+    const q = String(url.searchParams.get('q') || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200);
+    return new Response(mapPage({ ...o, q }), {
+      headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': csp(o.search), 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin', 'permissions-policy': 'geolocation=(self)', 'cache-control': q ? 'no-store' : 'public, max-age=300' },
+    });
+  }
+  if (url.pathname === '/api/route') return route(url, deps);
+  if (url.pathname === '/robots.txt') return new Response('User-agent: *\nAllow: /$\nDisallow: /api/\n', { headers: { 'content-type': 'text/plain' } });
+  return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain' } });
+}
+
+export default { fetch: (request, env) => handle(request, env) };
