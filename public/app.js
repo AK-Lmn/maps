@@ -39,6 +39,10 @@
   const geo = new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: false, showAccuracyCircle: true });
   map.addControl(geo, 'bottom-right');
   map.addControl(new maplibregl.ScaleControl(), 'bottom-left');
+  // MapLibre opens the compact credits on load; on a phone they cover the scale bar, so they start folded there.
+  map.once('load', () => {
+    if (window.innerWidth <= 640) document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show');
+  });
   let me = null; // the user's last known position [lon, lat]
   geo.on('geolocate', (e) => (me = [e.coords.longitude, e.coords.latitude]));
 
@@ -108,7 +112,7 @@
       ? `<details class="row hours">${I.clock}<summary>${esc(nice(d.hours[0]))}${d.hours.length > 1 ? ' <small>more hours</small>' : ''}</summary><ul>${d.hours.map((h) => `<li>${esc(nice(h))}</li>`).join('')}</ul></details>`
       : '';
     const rows = [
-      p.address ? `<div class="row">${I.pin}<span>${esc(p.address)}</span></div>` : '',
+      d?.address || p.address ? `<div class="row">${I.pin}<span>${esc(d?.address || p.address)}</span></div>` : '',
       hours,
       web ? `<a class="row link" href="${esc(web)}" target="_blank" rel="noopener"><img class="fav" src="${esc(favicon(web))}" alt="">${esc(host(web))}${d.websiteFrom === 'web' ? '<small>found on the web</small>' : ''}</a>` : '',
       d?.phone ? `<a class="row link" href="tel:${esc(d.phone.replace(/[^\d+]/g, ''))}">${I.phone}<span>${esc(d.phone)}</span></a>` : '',
@@ -139,8 +143,24 @@
     }
   }
 
+  // The open place lives in the address bar (?place=&name=&address=&osm=), next to MapLibre's #map= view, so a reload
+  // or a copied URL opens it again. MapLibre rewrites only the hash and keeps this part.
+  function keepInUrl(p) {
+    const u = new URL(location.href);
+    for (const k of ['place', 'name', 'address', 'kind', 'osm', 'q']) u.searchParams.delete(k);
+    if (p) {
+      u.searchParams.set('place', `${fmt(p.lat)},${fmt(p.lon)}`);
+      if (p.name !== 'Dropped pin') u.searchParams.set('name', p.name);
+      if (p.address) u.searchParams.set('address', p.address);
+      if (p.kind) u.searchParams.set('kind', p.kind);
+      if (p.osm) u.searchParams.set('osm', p.osm);
+    }
+    history.replaceState(history.state, '', u);
+  }
+
   async function select(p, { fly = false, lookup = false } = {}) {
     current = p;
+    keepInUrl(p);
     pickingStart = false;
     clearRoute();
     marker.setLngLat([p.lon, p.lat]).addTo(map);
@@ -159,6 +179,7 @@
       if (!near.address && j.place.name !== near.name) near.address = j.place.name;
       if (p.kind && !same) near.kind = p.kind;
       current = near;
+      keepInUrl(near);
       renderPlace(near);
       loadDetails(near);
     } catch {
@@ -168,6 +189,7 @@
 
   function close() {
     current = null;
+    keepInUrl(null);
     pickingStart = false;
     panel.hidden = true;
     panel.innerHTML = '';
@@ -190,6 +212,7 @@
     }
     if (pickingStart && current) {
       from = { name: f ? p.name : `${fmt(p.lat)}, ${fmt(p.lon)}`, lon: p.lon, lat: p.lat };
+      if (!f) nameStart(from);
       return directions();
     }
     select(p, { lookup: true });
@@ -214,14 +237,47 @@
     const p = current;
     panel.innerHTML = `<div class="dir"><button class="back" data-a="back">${I.back}${esc(p.name)}</button>
 <div class="modes">${['car', 'bike', 'foot'].map((m) => `<button data-mode="${m}" class="${m === mode ? 'on' : ''}">${I[m]}${{ car: 'Drive', bike: 'Cycle', foot: 'Walk' }[m]}</button>`).join('')}</div>
-<div class="ends"><span class="dot"></span><span class="end">${esc(from ? from.name : 'Choose a start: your location or a click on the map')}</span><button class="ib" data-a="me" title="Start from your location" aria-label="Start from your location">${svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>', 18)}</button><span class="dot to"></span><span class="end">${esc(p.name)}</span><span></span></div>${body || ''}</div>`;
+<div class="ends"><span class="dot"></span><form class="from" data-a="from"><input class="end" name="from" value="${esc(from ? from.name : '')}" placeholder="Type a start, or click the map" aria-label="Start" autocomplete="off" enterkeyhint="go"></form><button class="ib" data-a="me" title="Start from your location" aria-label="Start from your location">${svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>', 18)}</button><span class="dot to"></span><span class="end">${esc(p.name)}</span><span></span></div>${body || ''}</div>`;
     panel.hidden = false;
   }
+
+  // A map click starts as coordinates; the address of that point replaces them when search.flisk.si answers.
+  async function nameStart(st) {
+    try {
+      const r = await fetch(`${C.search}/api/reverse?lat=${fmt(st.lat)}&lon=${fmt(st.lon)}`);
+      const pl = (await r.json()).place;
+      const name = pl && [pl.name, pl.address].filter(Boolean)[0];
+      if (!name || from !== st) return;
+      st.name = name;
+      const box = panel.querySelector('input[name="from"]');
+      if (box && document.activeElement !== box) box.value = name;
+    } catch {}
+  }
+
+  // A typed start: the first place search.flisk.si finds for it, nearest to the destination first.
+  async function typedStart(text) {
+    const q = text.trim();
+    if (!q || !current) return;
+    try {
+      const r = await fetch(`${C.search}/api/places?q=${encodeURIComponent(q)}&lat=${fmt(current.lat)}&lon=${fmt(current.lon)}`);
+      const pl = (await r.json()).places?.[0];
+      if (!pl) return renderDir(`<div class="err">No place found for “${esc(q)}”</div>`);
+      from = { name: pl.name, lon: +pl.lon, lat: +pl.lat };
+      directions();
+    } catch {
+      renderDir('<div class="err">Search failed, try again</div>');
+    }
+  }
+  panel.addEventListener('submit', (e) => {
+    if (!e.target.matches('form.from')) return;
+    e.preventDefault();
+    typedStart(new FormData(e.target).get('from') || '');
+  });
 
   async function directions() {
     if (!current) return;
     if (!from && me) from = { name: 'Your location', lon: me[0], lat: me[1] };
-    renderDir(from ? '<div class="sum">Finding the best route…</div>' : '<div class="note" style="padding:8px 0">Tap the location button, or click the map where you start.</div>');
+    renderDir(from ? '<div class="sum">Finding the best route…</div>' : '<div class="note" style="padding:8px 0">Type where you start and press Enter, tap the location button, or click the map.</div>');
     if (!from) return;
     start.setLngLat([from.lon, from.lat]).addTo(map);
     const dest = current;
@@ -311,6 +367,8 @@
     const lon = +m[2];
     if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return;
     const name = u.get('name');
-    select(clean({ name: name || 'Dropped pin', address: u.get('address') || '', lat, lon }), { fly: !hadView, lookup: !name });
+    // Fly when the link has no view, or when its view does not show the place (a reload during the fly-to).
+    const inView = hadView && map.getBounds().contains([lon, lat]);
+    select(clean({ name: name || 'Dropped pin', address: u.get('address') || '', kind: u.get('kind') || '', osm: u.get('osm') || '', lat, lon }), { fly: !inView, lookup: !name });
   }
 })();

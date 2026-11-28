@@ -52,3 +52,8 @@ describe('route', () => {
   });
   test('no route is a 404', () => expect(shapeRoute({ code: 'NoRoute' })).toBeNull());
 });
+
+test('a U-turn reads as one', () => {
+  const { stepText } = require('../src/index.js');
+  expect(stepText({ name: 'Stationstraat', maneuver: { type: 'continue', modifier: 'uturn' } })).toBe('Make a U-turn onto Stationstraat');
+});

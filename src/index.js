@@ -74,6 +74,7 @@ export function stepText(s) {
   const m = s?.maneuver || {};
   const name = s?.name ? ` onto ${s.name}` : '';
   const mod = m.modifier ? ` ${m.modifier}` : '';
+  if (m.modifier === 'uturn' && m.type !== 'arrive' && m.type !== 'depart') return `Make a U-turn${name}`;
   switch (m.type) {
     case 'depart':
       return `Head ${m.bearing_after != null ? ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'][Math.round(m.bearing_after / 45) % 8] : 'out'}${s?.name ? ` on ${s.name}` : ''}`;
@@ -138,7 +139,8 @@ export async function handle(request, env = {}, deps = {}) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } });
   const o = origins(env);
   if (url.pathname === '/') {
-    const q = String(url.searchParams.get('q') || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200);
+    // An open place (?place=&name=) also fills the search box with its name, as after picking it.
+    const q = String(url.searchParams.get('q') || (url.searchParams.get('place') ? url.searchParams.get('name') : '') || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200);
     return new Response(mapPage({ ...o, q }), {
       headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': csp(o.search), 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin', 'permissions-policy': 'geolocation=(self)', 'cache-control': q ? 'no-store' : 'public, max-age=300' },
     });
