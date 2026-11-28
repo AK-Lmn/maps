@@ -21,6 +21,10 @@ describe('page', () => {
     expect(mapPage({ self: 'x', search: 'https://search.flisk.si', chat: 'c', q: 'a"b' })).toContain('src="https://search.flisk.si/embed?q=a%22b"');
   });
   test('csp lets the map load its tiles', () => expect(csp('https://s')).toContain('https://tiles.openfreemap.org'));
+  test('photos may come from any https host, scripts may not', () => {
+    expect(csp('https://s')).toContain("img-src 'self' data: blob: https:;");
+    expect(csp('https://s')).toMatch(/script-src 'self' 'unsafe-inline' https:\/\/unpkg.com https:\/\/flisk.si https:\/\/flisk.sh;/);
+  });
 });
 
 describe('route', () => {
