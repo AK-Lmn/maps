@@ -17,6 +17,12 @@
     bike: svg('<circle cx="6" cy="16" r="4"/><circle cx="18" cy="16" r="4"/><path d="M6 16l4-8h5l3 8M10 8l2 8"/>', 18),
     foot: svg('<circle cx="13" cy="4" r="2"/><path d="m9 22 2-7 3 3v4M8 12l3-4 4 2 3 3M11 8l-1 5"/>', 18),
     back: svg('<path d="M15 18l-6-6 6-6"/>', 18),
+    web: svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>'),
+    phone: svg('<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>'),
+    clock: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+    mail: svg('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>'),
+    access: svg('<circle cx="12" cy="4" r="2"/><path d="M12 7v6h5l2 5M12 13l-4 1a5 5 0 1 0 6 5"/>'),
+    cross: svg('<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>'),
   };
 
   const hadView = location.hash.includes('map='); // read before MapLibre writes its own hash
@@ -60,7 +66,7 @@
     if (d.type === 'place' && d.place && Number.isFinite(d.place.lat) && Number.isFinite(d.place.lon)) select(clean(d.place), { fly: true });
     if (d.type === 'clear') close();
   });
-  const clean = (p) => ({ name: String(p.name || 'Dropped pin').slice(0, 120), address: String(p.address || '').slice(0, 200), kind: String(p.kind || '').slice(0, 40), lat: +p.lat, lon: +p.lon });
+  const clean = (p) => ({ name: String(p.name || 'Dropped pin').slice(0, 120), address: String(p.address || '').slice(0, 200), kind: String(p.kind || '').slice(0, 40), lat: +p.lat, lon: +p.lon, osm: /^[NWR]\d{1,12}$/.test(p.osm) ? p.osm : '', town: String(p.town || '').slice(0, 80) });
 
   // ---- the selected place ----
   const marker = new maplibregl.Marker({ color: '#ea4335' });
@@ -71,13 +77,66 @@
   const placeLink = (p) => `${C.self}/?place=${fmt(p.lat)},${fmt(p.lon)}&name=${encodeURIComponent(p.name)}${p.address ? `&address=${encodeURIComponent(p.address)}` : ''}#map=${Math.max(15, Math.round(map.getZoom()))}/${fmt(p.lat)}/${fmt(p.lon)}`;
   const chatLink = (q) => `${C.chat}/?mode=search&q=${encodeURIComponent(q)}`;
 
-  function renderPlace(p) {
+  const host = (u) => {
+    try {
+      return new URL(u).hostname.replace(/^www\./, '');
+    } catch {
+      return '';
+    }
+  };
+  const safe = (u) => (/^https?:\/\//i.test(String(u || '')) ? String(u) : '');
+  const favicon = (u) => `https://icons.duckduckgo.com/ip3/${encodeURIComponent(host(u))}.ico`;
+  const DAY = { Mo: 'Monday', Tu: 'Tuesday', We: 'Wednesday', Th: 'Thursday', Fr: 'Friday', Sa: 'Saturday', Su: 'Sunday', PH: 'Public holidays' };
+  const nice = (line) => line.replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH)\b/g, (d) => DAY[d]).replace(/-/g, '–');
+
+  // d: undefined while the details load, null when there are none, else { website, phone, hours, photos, ... }.
+  function renderPlace(p, d) {
     const what = p.address ? `${p.name}, ${p.address}` : p.name;
-    panel.innerHTML = `<div class="ph"><h1>${esc(p.name)}</h1><div class="kind">${esc(p.kind || 'Place')}</div><button class="ib x" data-a="close" aria-label="Close">${I.x}</button></div>
-<div class="acts"><button class="act main" data-a="dir"><span>${I.dir}</span>Directions</button><button class="act" data-a="share"><span>${I.share}</span>Share</button><a class="act" target="_blank" rel="noopener" href="${esc(`${C.search}/?q=${encodeURIComponent(what)}`)}"><span>${I.search}</span>Search</a><a class="act adv" target="_blank" rel="noopener" href="${esc(chatLink(`Tell me about ${what}`))}" title="Advanced search with chat.flisk.si"><span>${I.sparkle}</span>Ask</a></div>
-<div class="rows">${p.address ? `<div class="row">${I.pin}<span>${esc(p.address)}</span></div>` : ''}<div class="row">${svg('<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>')}<span>${fmt(p.lat)}, ${fmt(p.lon)}</span><button class="ib" data-a="copy" aria-label="Copy coordinates">${I.copy}</button></div></div>
-<div class="note">Map data © OpenStreetMap contributors</div>`;
+    const web = safe(d?.website);
+    const photos = (d?.photos || []).filter((x) => safe(x.src));
+    const strip = photos.length ? `<div class="photos">${photos.map((x) => `<a href="${esc(safe(x.href) || x.src)}" target="_blank" rel="noopener" title="${esc(x.credit || '')}"><img src="${esc(x.src)}" alt="" loading="lazy" referrerpolicy="no-referrer"></a>`).join('')}</div>` : d === undefined && p.name !== 'Dropped pin' ? '<div class="photos loading"><i></i><i></i><i></i></div>' : '';
+    const desc = d?.description ? `<p class="desc">${esc(d.description)}${d.descriptionFrom ? ` <a href="${esc(safe(d.descriptionFrom.url))}" target="_blank" rel="noopener">${esc(d.descriptionFrom.name)}</a>` : ''}</p>` : '';
+    const acts = [
+      `<button class="act main" data-a="dir"><span>${I.dir}</span>Directions</button>`,
+      web ? `<a class="act" target="_blank" rel="noopener" href="${esc(web)}"><span>${I.web}</span>Website</a>` : '',
+      d?.phone ? `<a class="act" href="tel:${esc(d.phone.replace(/[^\d+]/g, ''))}"><span>${I.phone}</span>Call</a>` : '',
+      `<button class="act" data-a="share"><span>${I.share}</span>Share</button>`,
+      `<a class="act" target="_blank" rel="noopener" href="${esc(`${C.search}/?q=${encodeURIComponent(what)}`)}"><span>${I.search}</span>Search</a>`,
+      `<a class="act adv" target="_blank" rel="noopener" href="${esc(chatLink(`Tell me about ${what}`))}" title="Advanced search with chat.flisk.si"><span>${I.sparkle}</span>Ask</a>`,
+    ].join('');
+    const hours = d?.hours?.length
+      ? `<details class="row hours">${I.clock}<summary>${esc(nice(d.hours[0]))}${d.hours.length > 1 ? ' <small>more hours</small>' : ''}</summary><ul>${d.hours.map((h) => `<li>${esc(nice(h))}</li>`).join('')}</ul></details>`
+      : '';
+    const rows = [
+      p.address ? `<div class="row">${I.pin}<span>${esc(p.address)}</span></div>` : '',
+      hours,
+      web ? `<a class="row link" href="${esc(web)}" target="_blank" rel="noopener"><img class="fav" src="${esc(favicon(web))}" alt="">${esc(host(web))}${d.websiteFrom === 'web' ? '<small>found on the web</small>' : ''}</a>` : '',
+      d?.phone ? `<a class="row link" href="tel:${esc(d.phone.replace(/[^\d+]/g, ''))}">${I.phone}<span>${esc(d.phone)}</span></a>` : '',
+      d?.email ? `<a class="row link" href="mailto:${esc(d.email)}">${I.mail}<span>${esc(d.email)}</span></a>` : '',
+      d?.wheelchair ? `<div class="row">${I.access}<span>Wheelchair access: ${esc(d.wheelchair)}</span></div>` : '',
+      `<div class="row">${I.cross}<span>${fmt(p.lat)}, ${fmt(p.lon)}</span><button class="ib" data-a="copy" aria-label="Copy coordinates">${I.copy}</button></div>`,
+      d === undefined && p.name !== 'Dropped pin' ? '<div class="row muted"><span class="spin"></span><span>Looking up website, phone and photos…</span></div>' : '',
+    ].join('');
+    panel.innerHTML = `${strip}<div class="ph"><h1>${esc(p.name)}</h1><div class="kind">${esc(p.kind || 'Place')}</div><button class="ib x" data-a="close" aria-label="Close">${I.x}</button>${desc}</div>
+<div class="acts">${acts}</div><div class="rows">${rows}</div>
+<div class="note">Map data © OpenStreetMap contributors${photos.length ? ' · Photos link to their source' : ''}</div>`;
     panel.hidden = false;
+  }
+
+  // Website, phone, hours and photos come from search.flisk.si, which pieces them together from OpenStreetMap, the
+  // place's own website, Wikidata/Wikipedia and Wikimedia Commons.
+  async function loadDetails(p) {
+    if (p.name === 'Dropped pin') return renderPlace(p, null);
+    try {
+      const qs = new URLSearchParams({ name: p.name, lat: fmt(p.lat), lon: fmt(p.lon) });
+      if (p.osm) qs.set('osm', p.osm);
+      if (p.town) qs.set('town', p.town);
+      const r = await fetch(`${C.search}/api/details?${qs}`);
+      const d = r.ok ? await r.json() : null;
+      if (current === p) renderPlace(p, d);
+    } catch {
+      if (current === p) renderPlace(p, null);
+    }
   }
 
   async function select(p, { fly = false, lookup = false } = {}) {
@@ -87,17 +146,23 @@
     marker.setLngLat([p.lon, p.lat]).addTo(map);
     if (fly) map.flyTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 15), essential: true, offset: window.innerWidth > 640 ? [210, 0] : [0, -window.innerHeight * 0.2] }); // keep the pin out from under the card
     renderPlace(p);
-    if (lookup) {
-      try {
-        const r = await fetch(`${C.search}/api/reverse?lat=${fmt(p.lat)}&lon=${fmt(p.lon)}`);
-        const j = await r.json();
-        if (current !== p || !j.place) return;
-        const near = clean({ ...j.place, lat: p.lat, lon: p.lon });
-        if (p.name !== 'Dropped pin') near.name = p.name; // a name the map itself showed wins
-        if (!near.address && j.place.name !== near.name) near.address = j.place.name;
-        current = near;
-        renderPlace(near);
-      } catch {}
+    if (!lookup) return loadDetails(p);
+    try {
+      const r = await fetch(`${C.search}/api/reverse?lat=${fmt(p.lat)}&lon=${fmt(p.lon)}`);
+      const j = await r.json();
+      if (current !== p) return;
+      if (!j.place) return loadDetails(p);
+      const near = clean({ ...j.place, lat: p.lat, lon: p.lon });
+      const same = p.name === 'Dropped pin' || near.name.toLowerCase() === p.name.toLowerCase();
+      if (p.name !== 'Dropped pin') near.name = p.name; // a name the map itself showed wins
+      if (!same) near.osm = ''; // the nearest named thing is something else: its OSM id is not this place's
+      if (!near.address && j.place.name !== near.name) near.address = j.place.name;
+      if (p.kind && !same) near.kind = p.kind;
+      current = near;
+      renderPlace(near);
+      loadDetails(near);
+    } catch {
+      if (current === p) loadDetails(p);
     }
   }
 
@@ -198,6 +263,7 @@
       pickingStart = false;
       clearRoute();
       renderPlace(current);
+      loadDetails(current);
     }
     if (a === 'me') {
       if (me) {

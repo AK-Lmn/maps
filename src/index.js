@@ -26,7 +26,8 @@ export const csp = (search) =>
     'font-src https://fonts.gstatic.com',
     'worker-src blob:',
     'child-src blob:',
-    "img-src 'self' data: blob: https://flisk.si https://tiles.openfreemap.org https://server.arcgisonline.com",
+    // Place photos come from the place's own website (any host), Wikimedia and Commons: images only, scripts stay locked.
+    "img-src 'self' data: blob: https:",
     `connect-src 'self' ${search} https://tiles.openfreemap.org https://server.arcgisonline.com https://analytics.flisk.si https://flisk.sh`,
     `frame-src ${search}`,
     "frame-ancestors 'none'",

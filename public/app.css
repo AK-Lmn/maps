@@ -58,3 +58,20 @@ a{color:#1a4fd6;text-decoration:none}
   #layers{bottom:auto;top:76px;left:auto;right:10px}
   #layer{width:52px;height:52px}#layer .lbl{display:none}
 }
+/* place details: photos, description, website, phone, hours */
+.photos{display:flex;gap:4px;overflow-x:auto;scroll-snap-type:x mandatory;height:150px;border-radius:16px 16px 0 0}
+.photos a{flex:0 0 auto;height:100%;scroll-snap-align:start}
+.photos img{height:100%;width:auto;max-width:300px;min-width:120px;object-fit:cover;display:block;background:#f1f3f4}
+.photos.loading i{flex:1;background:linear-gradient(90deg,#f1f3f4 25%,#e8eaed 50%,#f1f3f4 75%);background-size:200% 100%;animation:shim 1.2s infinite}
+@keyframes shim{to{background-position:-200% 0}}
+.desc{margin:8px 0 0;color:#3c4043;font-size:13px;line-height:1.5}.desc a{color:#70757a;font-size:12px}
+.row.link{color:#1a73e8}.row.link small{margin-left:auto;color:#70757a;font-size:11px}
+.row .fav{width:20px;height:20px;border-radius:4px;flex:none}
+.row.muted{color:#70757a;font-size:13px}
+.spin{width:16px;height:16px;border:2px solid #dadce0;border-top-color:#1a73e8;border-radius:50%;animation:rot .8s linear infinite;flex:none;margin:0 2px}
+@keyframes rot{to{transform:rotate(360deg)}}
+details.hours{display:block;padding:10px 18px}
+details.hours>svg{float:left;margin-right:16px}
+details.hours summary{cursor:pointer;list-style:none}details.hours summary::-webkit-details-marker{display:none}
+details.hours summary small{color:#1a73e8;margin-left:6px}
+details.hours ul{list-style:none;margin:6px 0 0 36px;padding:0;color:#3c4043;font-size:13px}details.hours li{padding:2px 0}
