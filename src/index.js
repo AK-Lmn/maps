@@ -1,6 +1,7 @@
 // maps.flisk.si: a free map in the browser, like Google Maps, built on open data.
 //   GET /            the map. ?q= searches on load, ?place=lat,lon&name=&address= opens a place, #map=zoom/lat/lon is the view.
 //   GET /api/route   ?profile=car|bike|foot&from=lon,lat&to=lon,lat  ->  { distance, duration, geometry, steps }
+//   GET /api/weather ?lat=&lon=&date=YYYY-MM-DD  ->  { weather: sun|cloud|rain|unknown, rain, tmax }, from Open-Meteo, cached
 //   POST /mcp        a read-only MCP server (JSON-RPC 2.0): get_directions, find_place, map_link. Inputs there are lat,lon.
 //   GET /icon-512.png  the 512x512 icon (a static file in public/, made by scripts/make-icon.js).
 // Static files (public/app.js, public/app.css) are served by the assets binding before this Worker runs.
@@ -53,13 +54,15 @@ export function mapPage({ self, search, chat, q = '' }) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>maps.flisk.si: a free map of the world</title><meta name="description" content="maps.flisk.si: search places, get directions by car, bike or on foot, see satellite images. Free, no sign-in, open data."><link rel="canonical" href="${esc(self)}/"><link rel="icon" href="${FAVICON}"><link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap"><link rel="stylesheet" href="${MAPLIBRE.css}" integrity="${MAPLIBRE.cssSri}" crossorigin="anonymous"><link rel="stylesheet" href="/app.css"></head><body>
 <script src="https://flisk.si/assets/bar.js" data-product="Maps" data-icon="maps" data-accent="#ea4335" data-text="A free map: places, directions, satellite." defer></script>
 <div id="app"><div id="map" role="region" aria-label="Map"></div>
-<div id="side"><iframe id="sb" title="Search maps.flisk.si" src="${esc(embed)}" allow="clipboard-write"></iframe><section id="panel" hidden aria-live="polite"></section></div>
+<div id="side"><iframe id="sb" title="Search maps.flisk.si" src="${esc(embed)}" allow="clipboard-write"></iframe><div id="chips"><button id="dayout" type="button" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 20h18M5 20V10l7-6 7 6v10"/><path d="M10 20v-5h4v5"/></svg>Day out ideas</button></div><section id="panel" hidden aria-live="polite"></section></div>
 <div id="layers"><button id="layer" type="button" aria-label="Switch to satellite" title="Satellite"><span class="thumb sat"></span><span class="lbl">Satellite</span></button></div>
 </div>
 <script>window.FLISK_MAPS=${jsonScript({ self, search, chat })}</script>
 <script src="${MAPLIBRE.js}" integrity="${MAPLIBRE.jsSri}" crossorigin="anonymous"></script>
 <script src="/nav.js"></script>
-<script src="/app.js"></script></body></html>`;
+<script src="/app.js"></script>
+<script src="/trips.js"></script>
+<script src="/dayout.js"></script></body></html>`;
 }
 
 const PROFILES = { car: 'routed-car', bike: 'routed-bike', foot: 'routed-foot' };
@@ -168,6 +171,47 @@ async function route(url, { fetch = globalThis.fetch, cache = globalThis.caches?
   return json(shaped, 200, 3600);
 }
 
+// Open-Meteo's daily forecast -> sun | cloud | rain. WMO codes: 0-1 clear, 2-3 cloud, 45-48 fog, 51-67 and 80-82 rain,
+// 71-77 and 85-86 snow, 95-99 thunder. A high chance of rain counts as rain whatever the code.
+export function weatherOf(code, rainChance) {
+  if (!Number.isFinite(code)) return 'unknown';
+  if ((Number.isFinite(rainChance) && rainChance >= 50) || code >= 51) return 'rain';
+  return code <= 1 ? 'sun' : 'cloud';
+}
+
+// The day's forecast for a day out (Open-Meteo, free, no key; it forecasts 16 days ahead). Cached for 3 hours per
+// place (rounded to ~10 km) and day, so a group changing ages does not ask again.
+export async function weather(url, { fetch = globalThis.fetch, cache = globalThis.caches?.default } = {}) {
+  const lat = Number(url.searchParams.get('lat'));
+  const lon = Number(url.searchParams.get('lon'));
+  const date = String(url.searchParams.get('date') || '');
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180 || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ error: 'add ?lat=&lon=&date=YYYY-MM-DD' }, 400);
+  const at = `${lat.toFixed(1)},${lon.toFixed(1)}`;
+  const key = new Request(`https://maps.flisk.si/cache/weather/v1/${at}/${date}`);
+  try {
+    const hit = await cache?.match(key);
+    if (hit) return json(await hit.json(), 200, 1800);
+  } catch {}
+  let out = { date, weather: 'unknown' };
+  try {
+    const q = new URLSearchParams({ latitude: lat.toFixed(1), longitude: lon.toFixed(1), daily: 'weather_code,precipitation_probability_max,temperature_2m_max', timezone: 'auto', start_date: date, end_date: date });
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?${q}`, { headers: { 'user-agent': 'flisk-maps/1.0 (+https://maps.flisk.si)', accept: 'application/json' }, signal: AbortSignal.timeout(6000) });
+    if (r.ok) {
+      const d = (await r.json())?.daily || {};
+      const code = d.weather_code?.[0];
+      const rain = d.precipitation_probability_max?.[0];
+      out = { date, weather: weatherOf(code, rain), ...(Number.isFinite(rain) ? { rain } : {}), ...(Number.isFinite(d.temperature_2m_max?.[0]) ? { tmax: Math.round(d.temperature_2m_max[0]) } : {}) };
+    }
+  } catch {}
+  // "unknown" (too far ahead, or Open-Meteo is down) is not cached, so it is asked again next time.
+  if (out.weather !== 'unknown') {
+    try {
+      await cache?.put(key, new Response(JSON.stringify(out), { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=10800' } }));
+    } catch {}
+  }
+  return json(out, 200, out.weather === 'unknown' ? 0 : 1800);
+}
+
 const sha = async (t) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('');
 
 // GET lists the live reports; POST {kind, lat, lon} adds one (from this site only).
@@ -207,6 +251,7 @@ export async function handle(request, env = {}, deps = {}) {
     });
   }
   if (url.pathname === '/api/route') return route(url, deps);
+  if (url.pathname === '/api/weather') return weather(url, deps);
   if (url.pathname === '/robots.txt') return new Response('User-agent: *\nAllow: /$\nDisallow: /api/\n', { headers: { 'content-type': 'text/plain' } });
   return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain' } });
 }

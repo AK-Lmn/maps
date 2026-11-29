@@ -1,0 +1,166 @@
+// "Day out ideas" on maps.flisk.si: who is going (adults, each child's age), the day, the weather and what you feel
+// like, and the places from public/trips.js that fit, as a list and as numbered pins. Uses window.FliskMaps (app.js).
+(() => {
+  const M = window.FliskMaps;
+  const T = window.FliskTrips;
+  if (!M || !T) return;
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const btn = document.getElementById('dayout');
+  const panel = M.panel;
+
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const nextSaturday = () => {
+    const d = new Date();
+    d.setDate(d.getDate() + ((6 - d.getDay() + 7) % 7 || 7));
+    return iso(d);
+  };
+  const S = { adults: 2, kids: [], date: nextSaturday(), pick: 'auto', want: [], from: null, forecast: null, open: false };
+  let pins = [];
+  let asked = '';
+
+  const weather = () => (S.pick === 'auto' ? S.forecast?.weather || 'unknown' : S.pick);
+
+  async function loadForecast() {
+    const at = S.from;
+    const key = `${at.lat.toFixed(1)},${at.lon.toFixed(1)},${S.date}`;
+    if (asked === key) return;
+    asked = key;
+    S.forecast = { loading: true };
+    paint();
+    try {
+      const r = await fetch(`/api/weather?lat=${at.lat.toFixed(3)}&lon=${at.lon.toFixed(3)}&date=${S.date}`);
+      const j = r.ok ? await r.json() : null;
+      if (asked === key) S.forecast = j || { weather: 'unknown' };
+    } catch {
+      if (asked === key) S.forecast = { weather: 'unknown' };
+    }
+    if (S.open) paint();
+  }
+
+  const WX = { sun: 'Sunny', cloud: 'Cloudy', rain: 'Rain' };
+  function forecastLine() {
+    if (S.pick !== 'auto') return S.pick === 'rain' ? 'Outdoor-only places are hidden, indoor ones come first.' : 'Outdoor places stay in the list.';
+    const f = S.forecast;
+    if (!f || f.loading) return 'Getting the forecast…';
+    if (f.weather === 'unknown') return 'No forecast for that day yet (it covers about two weeks ahead). Nothing is hidden for the weather.';
+    const bits = [`Forecast: ${WX[f.weather].toLowerCase()}`];
+    if (Number.isFinite(f.rain)) bits.push(`${f.rain}% chance of rain`);
+    if (Number.isFinite(f.tmax)) bits.push(`up to ${f.tmax}°C`);
+    return `${bits.join(', ')}.${f.weather === 'rain' ? ' Outdoor-only places are hidden.' : ''}`;
+  }
+
+  function clearPins() {
+    pins.forEach((p) => p.remove());
+    pins = [];
+  }
+  function drawPins(fits, hidden) {
+    clearPins();
+    const add = (p, label, on) => {
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = `tpin${on ? '' : ' off'}`;
+      el.textContent = label;
+      el.setAttribute('aria-label', p.name);
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        go(p);
+      });
+      pins.push(new maplibregl.Marker({ element: el }).setLngLat([p.lon, p.lat]).addTo(M.map));
+    };
+    hidden.forEach((p) => add(p, '', false));
+    fits.forEach((p, i) => add(p, String(i + 1), true));
+  }
+
+  function go(p) {
+    S.open = false;
+    btn.setAttribute('aria-expanded', 'false');
+    M.select({ name: p.name, address: p.address, kind: p.kind, lat: p.lat, lon: p.lon });
+  }
+
+  function paint() {
+    const w = weather();
+    const res = T.recommend({ from: S.from, date: S.date, kids: S.kids, adults: S.adults, weather: w, want: S.want });
+    drawPins(res.fits, res.hidden);
+    const kids = S.kids
+      .map(
+        (a, i) => `<div class="kid"><span>Child ${i + 1}</span><div class="step"><button type="button" class="rb" data-t="kid-:${i}" aria-label="Younger">−</button><b>${a === 0 ? 'Under 1' : `${a} ${a === 1 ? 'year' : 'years'}`}</b><button type="button" class="rb" data-t="kid+:${i}" aria-label="Older">+</button><button type="button" class="ib" data-t="kidx:${i}" aria-label="Remove child ${i + 1}">✕</button></div></div>`,
+      )
+      .join('');
+    const who = res.youngest != null ? `${res.people} people. The youngest is ${res.youngest}, so every place here is fine from that age.` : `${res.people} ${res.people === 1 ? 'adult' : 'adults'}, no age limit.`;
+    const wx = ['auto', 'sun', 'cloud', 'rain'].map((k) => `<button type="button" class="seg${S.pick === k ? ' on' : ''}" data-t="wx:${k}" aria-pressed="${S.pick === k}">${k === 'auto' ? 'Forecast' : WX[k]}</button>`).join('');
+    const want = T.INTERESTS.map(([k, t]) => `<button type="button" class="chip${S.want.includes(k) ? ' on' : ''}" data-t="want:${k}" aria-pressed="${S.want.includes(k)}">${esc(t)}</button>`).join('');
+    const seasonal = res.fits.filter((p) => p.seasonal);
+    const band = seasonal.length ? `<div class="season"><b>Only this season</b><span>Open around your day and gone in a few weeks, so they come first.</span>${seasonal.map((p) => `<button type="button" data-t="go:${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div>` : '';
+    const list = res.fits.length
+      ? `<ol class="tlist">${res.fits
+          .map(
+            (p, i) => `<li><button type="button" data-t="go:${esc(p.id)}"><span class="n">${i + 1}</span><span class="tb"><b>${esc(p.name)}</b><small>${esc(p.kind)} · ${p.km} km away</small><span class="badges">${T.badges(p, w)
+              .map((b) => `<span class="badge ${b.tone}">${esc(b.text)}</span>`)
+              .join('')}</span><span class="why">${esc(p.note)}</span></span></button></li>`,
+          )
+          .join('')}</ol>`
+      : '<p class="none">Nothing fits all of you. Pick fewer things, or see below why places were left out.</p>';
+    const hid = res.hidden.length ? `<div class="hid"><div class="fh">Left out, and why</div>${res.hidden.map((p) => `<div><span>${esc(p.name)}</span><small>${esc(p.why)}</small></div>`).join('')}</div>` : '';
+    panel.innerHTML = `<div class="trip"><div class="th"><h2>Day out ideas</h2><button class="ib" data-t="close" aria-label="Close day out ideas">✕</button></div>
+<p class="from">From ${S.from.mine ? 'your location' : 'the middle of the map'}${S.from.mine ? '' : ' · <button type="button" class="lnk" data-t="me">use my location</button>'}</p>
+<section><h3>Who's going</h3><div class="kid"><span>Adults</span><div class="step"><button type="button" class="rb" data-t="ad-" aria-label="One adult fewer">−</button><b>${S.adults}</b><button type="button" class="rb" data-t="ad+" aria-label="One adult more">+</button></div></div>${kids}<button type="button" class="add" data-t="kid">+ Add a child</button><p class="who">${esc(who)}</p></section>
+<section><h3><label for="tdate">When</label></h3><input id="tdate" type="date" value="${S.date}" min="${iso(new Date())}"></section>
+<section><h3>Weather</h3><div class="segs">${wx}</div><p class="who">${esc(forecastLine())}</p></section>
+<section><h3>What do you feel like?</h3><div class="chips">${want}</div></section>
+<section><h3>Suggested for you</h3>${band}${list}${hid}</section>
+<p class="note">Places on this list have extra facts (ages, indoor or outdoor, season) checked by hand. Check opening times before you go.</p></div>`;
+    panel.hidden = false;
+  }
+
+  function open() {
+    S.open = true;
+    btn.setAttribute('aria-expanded', 'true');
+    if (!S.from) S.from = M.here();
+    paint();
+    void loadForecast();
+  }
+  function shut() {
+    S.open = false;
+    btn.setAttribute('aria-expanded', 'false');
+    clearPins();
+    panel.hidden = true;
+    panel.innerHTML = '';
+  }
+
+  btn.addEventListener('click', () => (S.open && panel.querySelector('.trip') ? shut() : open())); // a place card may have taken the panel
+  panel.addEventListener('change', (e) => {
+    if (S.open && e.target.id === 'tdate' && /^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) {
+      S.date = e.target.value;
+      paint();
+      void loadForecast();
+    }
+  });
+  panel.addEventListener('click', async (e) => {
+    const t = e.target.closest('[data-t]')?.dataset.t;
+    if (!S.open || !t) return;
+    const [k, v] = t.split(':');
+    const i = Number(v);
+    if (k === 'close') return shut();
+    if (k === 'ad-') S.adults = Math.max(1, S.adults - 1);
+    if (k === 'ad+') S.adults = Math.min(20, S.adults + 1);
+    if (k === 'kid') S.kids.push(5);
+    if (k === 'kid-') S.kids[i] = Math.max(0, S.kids[i] - 1);
+    if (k === 'kid+') S.kids[i] = Math.min(17, S.kids[i] + 1);
+    if (k === 'kidx') S.kids.splice(i, 1);
+    if (k === 'wx') S.pick = v;
+    if (k === 'want') S.want = S.want.includes(v) ? S.want.filter((x) => x !== v) : [...S.want, v];
+    if (k === 'go') {
+      const p = T.PLACES.find((x) => x.id === v);
+      if (p) go(p);
+      return;
+    }
+    if (k === 'me') {
+      if (await M.locate()) {
+        S.from = M.here();
+        asked = '';
+        void loadForecast();
+      }
+    }
+    if (S.open) paint();
+  });
+})();

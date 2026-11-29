@@ -7,6 +7,7 @@ A free map in the browser, like Google Maps, on open data. A Cloudflare Worker p
 - Click a place or anywhere on the map for a place card: Directions, Share, Search (search.flisk.si) and Ask (advanced search on chat.flisk.si).
 - Directions by car, bike or on foot: `/api/route`, proxied to FOSSGIS OSRM (routing.openstreetmap.de) and cached.
 - Claude: `POST /mcp` is a read-only MCP server, see "Use it from Claude" below.
+- Day out ideas: say who is going (adults, each child's age), the day, the weather (the forecast from Open-Meteo via `/api/weather`, or pick it) and what you feel like, and get the places that fit, nearest first, with what was left out and why. Seasonal places (a Christmas ice rink) come first while they are open. The places and their extra facts (ages, indoor or outdoor, season) are in `public/trips.js`; a place card shows them too.
 - Links: `?q=` searches on load, `?place=lat,lon&name=` opens a place, `#map=zoom/lat/lon` keeps the view.
 
 ## Use it from Claude
