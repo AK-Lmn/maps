@@ -192,7 +192,9 @@ export async function handle(request, env = {}, deps = {}) {
   const url = new URL(request.url);
   if (url.pathname === '/mcp') {
     const o = origins(env);
-    return handleMcp(request, product, { fetch: deps.fetch || globalThis.fetch, cache: deps.cache === undefined ? globalThis.caches?.default : deps.cache, origins: o, route, lonLat, shapeRoute });
+    // search.flisk.si is a Worker on the same zone: a public fetch to it fails from here, so use the service binding when there is one.
+    const searchFetch = env.SEARCH?.fetch ? (u, init) => env.SEARCH.fetch(u, init) : undefined;
+    return handleMcp(request, product, { fetch: deps.fetch || globalThis.fetch, searchFetch, cache: deps.cache === undefined ? globalThis.caches?.default : deps.cache, origins: o, route, lonLat, shapeRoute });
   }
   if (url.pathname === '/api/reports') return reports(request, url, env, deps, origins(env).self);
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } });

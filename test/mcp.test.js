@@ -213,3 +213,13 @@ test('favicon.ico is the same PNG as icon-512.png (served from public/ by the as
   expect(Buffer.compare(a, b)).toBe(0);
   expect([...a.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
 });
+
+test('find_place goes through the SEARCH service binding when there is one, not the public fetch', async () => {
+  const seen = [];
+  const env = { SEARCH: { fetch: async (u) => { seen.push(String(u)); return new Response(JSON.stringify({ places: [{ name: 'Maribor', lat: 46.55, lon: 15.64 }] }), { headers: { 'content-type': 'application/json' } }); } } };
+  const publicFetch = async () => { throw new Error('public fetch must not be used for search'); };
+  const r = await handle(new Request('https://maps.flisk.si/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'find_place', arguments: { q: 'Maribor' } } }) }), env, { fetch: publicFetch });
+  const j = await r.json();
+  expect(j.result.isError).toBeFalsy();
+  expect(seen[0]).toContain('/api/places?q=Maribor');
+});

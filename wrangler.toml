@@ -15,6 +15,12 @@ PUBLIC_ORIGIN = "https://maps.flisk.si"
 SEARCH_ORIGIN = "https://search.flisk.si"   # the search bar on the map is SEARCH_ORIGIN/embed; only its messages are trusted
 CHAT_ORIGIN = "https://chat.flisk.si"       # "Ask" (advanced search) opens chat.flisk.si/?mode=search&q=
 
+# The MCP endpoint looks places up through search.flisk.si. Both Workers are on the flisk.si zone, so a public fetch
+# between them fails; this binding is the path that works. Deploy flisk-search first.
+[[services]]
+binding = "SEARCH"
+service = "flisk-search"
+
 # Local: bunx wrangler@4 dev --port 8787 --var SEARCH_ORIGIN:http://localhost:8788 --var PUBLIC_ORIGIN:http://localhost:8787
 
 # Road reports ("road closed here") kept for a few hours each; see src/reports.js. Deploy creates the object.

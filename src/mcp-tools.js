@@ -31,7 +31,7 @@ async function searchPlaces(ctx, q, near) {
     u.searchParams.set('lon', String(near.lon));
   }
   try {
-    const r = await ctx.fetch(u.toString(), { headers: { accept: 'application/json', 'user-agent': 'flisk-maps-mcp/1.0 (+https://maps.flisk.si)' }, signal: AbortSignal.timeout(6000) });
+    const r = await (ctx.searchFetch || ctx.fetch)(u.toString(), { headers: { accept: 'application/json', 'user-agent': 'flisk-maps-mcp/1.0 (+https://maps.flisk.si)' }, signal: AbortSignal.timeout(6000) });
     if (!r.ok) return null;
     const j = await r.json();
     return (Array.isArray(j?.places) ? j.places : []).filter((p) => Number.isFinite(p?.lat) && Number.isFinite(p?.lon) && p?.name);
