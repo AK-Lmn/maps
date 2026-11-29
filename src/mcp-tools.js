@@ -1,4 +1,4 @@
-// The maps.flisk.si MCP product: three read-only tools and two prompts. Nothing here writes anything.
+// The maps.flisk.si MCP product: four read-only tools and two prompts. Nothing here writes anything.
 // People write "lat,lon" (Google style); the HTTP API and OSRM take "lon,lat". Tool inputs are lat,lon and
 // are swapped in exactly one place: `latLon()`.
 
@@ -19,6 +19,8 @@ export function latLon(s, lonLat) {
   const p = lonLat(`${b},${a}`); // swap: the API wants lon,lat
   return p ? { lat: p[1], lon: p[0] } : null;
 }
+
+import { dayOut, dayOutOptions, dayOutText, trips } from './dayout.js';
 
 const fmt = (n) => String(Math.round(n * 1e5) / 1e5);
 export const mapUrl = (self, { lat, lon, name, address }) => `${self}/?place=${fmt(lat)},${fmt(lon)}${name ? `&name=${encodeURIComponent(name)}` : ''}${address ? `&address=${encodeURIComponent(address)}` : ''}`;
@@ -41,7 +43,7 @@ async function searchPlaces(ctx, q, near) {
 }
 
 // A coordinate pair or a place name -> { name, lat, lon, address? } or { error }.
-async function resolvePoint(ctx, label, value) {
+export async function resolvePoint(ctx, label, value) {
   const v = str(value);
   if (!v) return { error: `Give "${label}" as a place name or as "lat,lon" coordinates.` };
   if (COORD_LIKE.test(v)) {
@@ -158,6 +160,35 @@ const tools = [
       return out(url, { url, lat, lon, ...(name ? { name } : {}) });
     },
   },
+  {
+    name: 'plan_day_out',
+    title: 'Plan a day out',
+    description: 'Suggest places for a day out near a place, for a group on a date: playgrounds, indoor play, pools, zoos and petting farms, museums, theme parks, ice rinks, bowling, climbing, national parks and sights. Uses the weather forecast (or the weather you give), puts indoor places first when rain is forecast, leaves out places too old for the youngest child, places closed that day or out of season (an outdoor pool in winter), and says why. Places come from OpenStreetMap plus hand-checked facts; the world is filled in region by region each night.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        near: { type: 'string', description: `Where to start from: a place name such as "Breda", or coordinates. ${LAT_LON}` },
+        date: { type: 'string', description: 'The day, YYYY-MM-DD. Default: today.' },
+        adults: { type: 'integer', minimum: 0, maximum: 20, default: 2, description: 'How many adults.' },
+        kids: { type: 'array', items: { type: 'integer', minimum: 0, maximum: 17 }, description: 'Each child\'s age, for example [3, 7].' },
+        km: { type: 'integer', enum: trips.RADII, default: 25, description: 'How far to look, in km.' },
+        want: { type: 'array', items: { type: 'string', enum: trips.INTERESTS.map((i) => i[0]) }, description: 'What they feel like (any of these). Leave out for everything.' },
+        weather: { type: 'string', enum: ['sun', 'cloud', 'rain'], description: 'Leave out to use the forecast (about two weeks ahead).' },
+        limit: { type: 'integer', minimum: 1, maximum: 30, default: 10, description: 'How many places to return.' },
+      },
+      required: ['near'],
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY,
+    async run(args, ctx) {
+      const opts = dayOutOptions(args);
+      if (opts.error) return bad(opts.error);
+      const from = await resolvePoint(ctx, 'near', args.near);
+      if (from.error) return bad(from.error);
+      const d = await dayOut(from, opts, ctx.dayOut);
+      return out(dayOutText(d), d);
+    },
+  },
 ];
 
 const prompts = [
@@ -188,7 +219,7 @@ const prompts = [
 
 export const product = {
   serverName: 'flisk-maps',
-  instructions: 'Read-only map tools on open data (OpenStreetMap, OSRM). All coordinates in tool inputs are "lat,lon" (latitude first). Use find_place to look a place up, get_directions for a route, map_link to build a maps.flisk.si link. Nothing is stored and no sign-in is needed.',
+  instructions: 'Read-only map tools on open data (OpenStreetMap, OSRM). All coordinates in tool inputs are "lat,lon" (latitude first). Use find_place to look a place up, get_directions for a route, map_link to build a maps.flisk.si link, plan_day_out for day out ideas for a group on a date. Nothing is stored and no sign-in is needed.',
   tools,
   prompts,
 };

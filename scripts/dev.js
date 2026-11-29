@@ -19,7 +19,11 @@ Bun.serve({
       const f = Bun.file(`${process.env.PLACES_DIR}/${path.slice(10)}`);
       return (await f.exists()) ? new Response(f, { headers: { 'content-type': 'application/json' } }) : new Response('{}', { status: 404 });
     }
-    return handle(req, env, { cache: null, reports });
+    const assets = async (p) => {
+      const f = Bun.file(new URL(`.${p}`, pub));
+      return (await f.exists()) ? new Response(f) : new Response('no', { status: 404 });
+    };
+    return handle(req, env, { cache: null, reports, assets });
   },
 });
 console.log(`maps on http://localhost:${port}`);
