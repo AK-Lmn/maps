@@ -14,7 +14,55 @@
     d.setDate(d.getDate() + ((6 - d.getDay() + 7) % 7 || 7));
     return iso(d);
   };
-  const S = { adults: 2, kids: [], date: nextSaturday(), pick: 'auto', want: [], from: null, forecast: null, open: false };
+  const plusDays = (n) => {
+    const d = new Date();
+    d.setDate(d.getDate() + n);
+    return iso(d);
+  };
+  // Who is going, the weather and what you feel like rarely change between visits: each is remembered in this
+  // browser and, once set, shown as one line with "Change". Only the day stays open.
+  const KEY = 'flisk-maps-dayout';
+  const PICKS = ['auto', 'sun', 'cloud', 'rain'];
+  const SECTIONS = ['who', 'wx', 'want'];
+  const saved = (() => {
+    try {
+      const g = JSON.parse(localStorage.getItem(KEY) || 'null');
+      const okAge = (a) => Number.isInteger(a) && a >= 0 && a <= 17;
+      const wants = new Set(T.INTERESTS.map(([k]) => k));
+      if (!g || !Number.isInteger(g.adults) || g.adults < 1 || g.adults > 20 || !Array.isArray(g.kids) || g.kids.length > 10 || !g.kids.every(okAge)) return null;
+      return {
+        adults: g.adults,
+        kids: g.kids,
+        pick: PICKS.includes(g.pick) ? g.pick : 'auto',
+        want: Array.isArray(g.want) ? g.want.filter((w) => wants.has(w)) : [],
+        done: Array.isArray(g.done) ? g.done.filter((d) => SECTIONS.includes(d)) : [],
+      };
+    } catch {
+      return null;
+    }
+  })();
+  const S = {
+    adults: saved?.adults ?? 2,
+    kids: saved?.kids ?? [],
+    pick: saved?.pick ?? 'auto',
+    want: saved?.want ?? [],
+    done: new Set(saved?.done ?? []),
+    date: nextSaturday(),
+    from: null,
+    forecast: null,
+    open: false,
+  };
+  const save = () => {
+    try {
+      localStorage.setItem(KEY, JSON.stringify({ adults: S.adults, kids: S.kids, pick: S.pick, want: S.want, done: [...S.done] }));
+    } catch {}
+  };
+  const groupLine = () => {
+    const a = `${S.adults} ${S.adults === 1 ? 'adult' : 'adults'}`;
+    if (!S.kids.length) return a;
+    const ages = S.kids.map((x) => (x === 0 ? 'under 1' : String(x))).join(', ');
+    return `${a}, ${S.kids.length} ${S.kids.length === 1 ? 'child' : 'children'} (${ages})`;
+  };
   let pins = [];
   let asked = '';
 
@@ -87,7 +135,24 @@
       )
       .join('');
     const who = res.youngest != null ? `${res.people} people. The youngest is ${res.youngest}, so every place here is fine from that age.` : `${res.people} ${res.people === 1 ? 'adult' : 'adults'}, no age limit.`;
+    const shut1 = (title, line, key) => `<section class="whodone"><h3>${title}</h3><div class="kid"><span>${esc(line)}</span><button type="button" class="lnk" data-t="edit:${key}" aria-label="Change ${title.toLowerCase()}">Change</button></div></section>`;
+    const whoSec = S.done.has('who')
+      ? shut1("Who's going", groupLine(), 'who')
+      : `<section><h3>Who's going</h3><div class="kid"><span>Adults</span><div class="step"><button type="button" class="rb" data-t="ad-" aria-label="One adult fewer">−</button><b>${S.adults}</b><button type="button" class="rb" data-t="ad+" aria-label="One adult more">+</button></div></div>${kids}<button type="button" class="add" data-t="kid">+ Add a child</button><p class="who">${esc(who)}</p><button type="button" class="done" data-t="done:who">Done</button></section>`;
+    const days = [
+      ['Today', plusDays(0)],
+      ['Tomorrow', plusDays(1)],
+      ['Saturday', nextSaturday()],
+    ]
+      .filter(([, d], i, a) => a.findIndex(([, x]) => x === d) === i) // on a Friday, tomorrow is Saturday: show it once
+      .map(([t, d]) => `<button type="button" class="seg${S.date === d ? ' on' : ''}" data-t="day:${d}" aria-pressed="${S.date === d}">${t}</button>`)
+      .join('');
     const wx = ['auto', 'sun', 'cloud', 'rain'].map((k) => `<button type="button" class="seg${S.pick === k ? ' on' : ''}" data-t="wx:${k}" aria-pressed="${S.pick === k}">${k === 'auto' ? 'Forecast' : WX[k]}</button>`).join('');
+    const wxLine = S.pick === 'auto' ? forecastLine() : `${WX[S.pick]}. ${forecastLine()}`;
+    const wxSec = S.done.has('wx')
+      ? shut1('Weather', wxLine, 'wx')
+      : `<section><h3>Weather</h3><div class="segs">${wx}</div><p class="who">${esc(forecastLine())}</p></section>`;
+    const wantLine = S.want.length ? T.INTERESTS.filter(([k]) => S.want.includes(k)).map(([, t]) => t).join(', ') : 'Anything';
     const want = T.INTERESTS.map(([k, t]) => `<button type="button" class="chip${S.want.includes(k) ? ' on' : ''}" data-t="want:${k}" aria-pressed="${S.want.includes(k)}">${esc(t)}</button>`).join('');
     const seasonal = res.fits.filter((p) => p.seasonal);
     const band = seasonal.length ? `<div class="season"><b>Only this season</b><span>Open around your day and gone in a few weeks, so they come first.</span>${seasonal.map((p) => `<button type="button" data-t="go:${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div>` : '';
@@ -103,10 +168,10 @@
     const hid = res.hidden.length ? `<div class="hid"><div class="fh">Left out, and why</div>${res.hidden.map((p) => `<div><span>${esc(p.name)}</span><small>${esc(p.why)}</small></div>`).join('')}</div>` : '';
     panel.innerHTML = `<div class="trip"><div class="th"><h2>Day out ideas</h2><button class="ib" data-t="close" aria-label="Close day out ideas">✕</button></div>
 <p class="from">From ${S.from.mine ? 'your location' : 'the middle of the map'}${S.from.mine ? '' : ' · <button type="button" class="lnk" data-t="me">use my location</button>'}</p>
-<section><h3>Who's going</h3><div class="kid"><span>Adults</span><div class="step"><button type="button" class="rb" data-t="ad-" aria-label="One adult fewer">−</button><b>${S.adults}</b><button type="button" class="rb" data-t="ad+" aria-label="One adult more">+</button></div></div>${kids}<button type="button" class="add" data-t="kid">+ Add a child</button><p class="who">${esc(who)}</p></section>
-<section><h3><label for="tdate">When</label></h3><input id="tdate" type="date" value="${S.date}" min="${iso(new Date())}"></section>
-<section><h3>Weather</h3><div class="segs">${wx}</div><p class="who">${esc(forecastLine())}</p></section>
-<section><h3>What do you feel like?</h3><div class="chips">${want}</div></section>
+${whoSec}
+<section><h3><label for="tdate">When</label></h3><div class="segs days">${days}</div><input id="tdate" type="date" value="${S.date}" min="${iso(new Date())}"></section>
+${wxSec}
+${S.done.has('want') ? shut1('What do you feel like?', wantLine, 'want') : `<section><h3>What do you feel like?</h3><div class="chips">${want}</div><button type="button" class="done" data-t="done:want">Done</button></section>`}
 <section><h3>Suggested for you</h3>${band}${list}${hid}</section>
 <p class="note">Places on this list have extra facts (ages, indoor or outdoor, season) checked by hand. Check opening times before you go.</p></div>`;
     panel.hidden = false;
@@ -147,7 +212,23 @@
     if (k === 'kid-') S.kids[i] = Math.max(0, S.kids[i] - 1);
     if (k === 'kid+') S.kids[i] = Math.min(17, S.kids[i] + 1);
     if (k === 'kidx') S.kids.splice(i, 1);
-    if (k === 'wx') S.pick = v;
+    if (k === 'edit' && SECTIONS.includes(v)) {
+      S.done.delete(v);
+      save();
+    }
+    if (k === 'done' && SECTIONS.includes(v)) {
+      S.done.add(v);
+      save();
+    }
+    if (k === 'day' && /^\d{4}-\d{2}-\d{2}$/.test(v) && v !== S.date) {
+      S.date = v;
+      void loadForecast();
+    }
+    if (k === 'wx' && PICKS.includes(v)) {
+      S.pick = v; // one choice, so picking it is the same as Done
+      S.done.add('wx');
+      save();
+    }
     if (k === 'want') S.want = S.want.includes(v) ? S.want.filter((x) => x !== v) : [...S.want, v];
     if (k === 'go') {
       const p = T.PLACES.find((x) => x.id === v);

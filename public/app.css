@@ -143,6 +143,10 @@ details.hours ul{list-style:none;margin:6px 0 0 36px;padding:0;color:#3c4043;fon
 .rb:hover{background:#f1f3f4}
 .add{margin-top:6px;width:100%;min-height:38px;border:1px dashed #9aa0a6;border-radius:10px;background:none;color:#1a73e8;font:500 13px Geist,system-ui,sans-serif;cursor:pointer}
 .who{margin:8px 0 0;color:#5f6368;font-size:13px}
+.segs.days{grid-template-columns:repeat(3,1fr);margin-bottom:8px}
+.done{margin-top:10px;width:100%;min-height:38px;border:0;border-radius:10px;background:#1a73e8;color:#fff;font:500 13px Geist,system-ui,sans-serif;cursor:pointer}
+.done:hover{background:#1765cc}
+.whodone .kid>span{font-weight:500;color:#202124}
 #tdate{min-height:38px;padding:0 10px;border:1px solid #dadce0;border-radius:8px;font:inherit}
 .segs{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
 .seg,.chip{min-height:36px;border:1px solid #dadce0;background:#fff;cursor:pointer;font:500 13px Geist,system-ui,sans-serif;color:#3c4043}
