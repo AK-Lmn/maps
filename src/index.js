@@ -13,6 +13,8 @@ import { product } from './mcp-tools.js';
 import { bookFor, parseReport, Reports, KINDS } from './reports.js';
 
 export { Reports };
+import { Visits, visitKeys, fresh, visitsFor } from './visits.js';
+export { Visits };
 
 export const MAPLIBRE = {
   js: 'https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js',
@@ -294,6 +296,13 @@ export async function handle(request, env = {}, deps = {}) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } });
   const o = origins(env);
   if (url.pathname === '/') {
+    // Count the visitor's country and region for the nightly places run (src/visits.js); never holds the page up.
+    const keys = fresh(visitKeys(request));
+    const visits = deps.visits || visitsFor(env);
+    if (keys.length && visits) {
+      const add = visits.add(keys).catch(() => {});
+      if (deps.ctx?.waitUntil) deps.ctx.waitUntil(add);
+    }
     // An open place (?place=&name=) also fills the search box with its name, as after picking it.
     const q = String(url.searchParams.get('q') || (url.searchParams.get('place') ? url.searchParams.get('name') : '') || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200);
     return new Response(mapPage({ ...o, q }), {
@@ -303,9 +312,17 @@ export async function handle(request, env = {}, deps = {}) {
   if (url.pathname === '/api/route') return route(url, deps);
   if (url.pathname === '/api/weather') return weather(url, deps);
   if (url.pathname === '/api/icon') return icon(url, deps);
+  if (url.pathname === '/api/visits') {
+    const visits = deps.visits || visitsFor(env);
+    try {
+      return json({ visits: visits ? await visits.list() : {} }, 200, 300);
+    } catch {
+      return json({ error: 'not available now' }, 503);
+    }
+  }
   if (url.pathname.startsWith('/places/w/')) return worldPlaces(url, deps);
   if (url.pathname === '/robots.txt') return new Response('User-agent: *\nAllow: /$\nDisallow: /api/\n', { headers: { 'content-type': 'text/plain' } });
   return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain' } });
 }
 
-export default { fetch: (request, env) => handle(request, env) };
+export default { fetch: (request, env, ctx) => handle(request, env, { ctx }) };

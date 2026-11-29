@@ -1,8 +1,9 @@
 // The nightly world run (.github/workflows/places.yml): builds day-out place tiles for the next few regions of the
 // world, until the time is up, into a checkout of the `places` branch.
-//   bun scripts/places-world.js <data-dir> [--minutes 150] [--only noord-brabant,utah]
-// Regions are Geofabrik's smallest extracts (about 500: countries, or states and provinces of the big ones). Regions
-// never built go first, then the ones built longest ago, after REFRESH_DAYS. Each region is downloaded, shaped with
+//   bun scripts/places-world.js <data-dir> [--max 2] [--minutes 150] [--only noord-brabant,us/utah]
+// Regions are Geofabrik's smallest extracts (about 500: countries, or states and provinces of the big ones). A night
+// builds --max of them. Where the map's visitors are goes first (maps.flisk.si/api/visits: visits per country and
+// region, see src/visits.js), then the rest of the world, then the ones built longest ago, after REFRESH_DAYS. Each region is downloaded, shaped with
 // scripts/places-extract.py and scripts/places-build.js, and deleted again, so the disk never holds more than one.
 // <data-dir>/index.json lists what is built: { built, source, regions: { <id>: { name, bbox, places, built } } }.
 // It is written after every region, so a run that is stopped keeps what it finished.
@@ -29,17 +30,27 @@ export function leaves(features) {
     return at.id;
   };
   // Ids are folder names on the places branch: us/arizona becomes us-arizona.
+  // codes: the ISO codes of the region and every region it is in ("NL", "US", "US-AZ"), to match visits.
+  const codes = (p) => {
+    const out = [];
+    for (let at = p; at; at = at.parent && byId.get(at.parent)) out.push(...(at['iso3166-1:alpha2'] || []), ...(at['iso3166-2'] || []));
+    return out.map((c) => c.toUpperCase());
+  };
   return props
     .filter((p) => p.urls?.pbf && !parents.has(p.id) && !special.has(p.id))
-    .map((p) => ({ id: p.id.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name: p.name, pbf: p.urls.pbf, top: top(p) }))
+    .map((p) => ({ id: p.id.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name: p.name, pbf: p.urls.pbf, top: top(p), codes: codes(p) }))
     .filter((r) => /^[a-z0-9][a-z0-9-]{1,60}$/.test(r.id));
 }
 
 // What to build next: never built first (Europe, then North America, ...), then the oldest, once older than the refresh.
-export function order(regions, built, today = new Date().toISOString().slice(0, 10)) {
+// visits: { "NL": { n }, "NL-NB": { n } }. A region not built yet scores the visits of its own state or province
+// (counted double: that is where people are) plus those of its country, so a visited country fills in from where
+// its visitors are outwards.
+export function order(regions, built, today = new Date().toISOString().slice(0, 10), visits = {}) {
   const rank = (r) => (FIRST.includes(r.top) ? FIRST.indexOf(r.top) : FIRST.length);
   const age = (d) => (Date.parse(today) - Date.parse(d)) / 864e5;
-  const fresh = regions.filter((r) => !built[r.id]).sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id));
+  const score = (r) => r.codes?.reduce((n, c) => n + (visits[c]?.n || 0) * (c.includes('-') ? 2 : 1), 0) || 0;
+  const fresh = regions.filter((r) => !built[r.id]).sort((a, b) => score(b) - score(a) || rank(a) - rank(b) || a.id.localeCompare(b.id));
   const old = regions.filter((r) => built[r.id] && age(built[r.id].built) >= REFRESH_DAYS).sort((a, b) => built[a.id].built.localeCompare(built[b.id].built));
   return [...fresh, ...old];
 }
@@ -62,10 +73,18 @@ async function main() {
   world.source = 'OpenStreetMap contributors (ODbL), via download.geofabrik.de';
 
   const all = leaves((await (await fetch(INDEX)).json()).features);
-  const todo = only ? all.filter((r) => only.includes(r.id)) : order(all, world.regions);
+  let visits = {};
+  try {
+    visits = (await (await fetch(process.env.VISITS_URL || 'https://maps.flisk.si/api/visits', { signal: AbortSignal.timeout(15000) })).json()).visits || {};
+  } catch {
+    console.log('no visit counts: the usual order');
+  }
+  const max = Number(opt('--max') || 2);
+  const todo = (only ? all.filter((r) => only.includes(r.id)) : order(all, world.regions, undefined, visits)).slice(0, max);
   console.log(`${all.length} regions, ${Object.keys(world.regions).length} built, ${todo.length} to do`);
   const tmp = mkdtempSync(join(tmpdir(), 'places-'));
   const done = [];
+  console.log(`visited: ${Object.entries(visits).sort((a, b) => b[1].n - a[1].n).slice(0, 10).map(([k, v]) => `${k} ${v.n}`).join(', ') || 'none yet'}`);
   for (const r of todo) {
     if (Date.now() > deadline - 10 * 60e3) break; // keep time to commit
     const head = await fetch(r.pbf, { method: 'HEAD' });

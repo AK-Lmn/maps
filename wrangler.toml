@@ -31,3 +31,12 @@ class_name = "Reports"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Reports"]
+
+# Visits per country and region (no IPs), read by the nightly places run to build visitors' regions first. See src/visits.js.
+[[durable_objects.bindings]]
+name = "VISITS"
+class_name = "Visits"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Visits"]
