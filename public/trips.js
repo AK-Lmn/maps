@@ -89,6 +89,21 @@
       special: { '2026-12-23': '12:00-24:00', '2026-12-24': '11:00-18:00', '2026-12-30': '12:00-24:00', '2026-12-31': '11:00-18:00' },
     },
     {
+      id: 'bosselaar',
+      name: 'Buitenbad De Bosselaar',
+      aka: ['De Bosselaar', 'Zwembad De Bosselaar'], // OpenStreetMap has it as a swimming sports centre, without "outdoor"
+      kind: 'Swimming pool',
+      address: 'Vaandelweg 1, 4761 BC Zevenbergen, Netherlands',
+      lat: 51.63928,
+      lon: 4.60679,
+      setting: 'outdoor',
+      minAge: 0,
+      tags: ['swimming'],
+      note: 'Open-air pool (Optisport) with a 25 m pool; open from 1 May to the end of August, longer on warm days.',
+      web: 'https://www.optisport.nl/buitenbad-de-bosselaar-zevenbergen',
+      summer: ['05-01', '08-31'],
+    },
+    {
       id: 'kleine-biesbosch',
       name: 'Recreatieboerderij De Kleine Biesbosch',
       aka: ['Recreatieparadijs De Belhamel', 'De Belhamel', 'De Kleine Biesbosch'], // OpenStreetMap has it as De Belhamel
@@ -182,6 +197,18 @@
     return date >= p.dates.from && date <= p.dates.to;
   }
 
+  // Outdoor pools and water parks open only in summer: the place's own season when we know it, else May to mid
+  // September north of the tropics and November to March south of them; in the tropics all year.
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function outOfSummer(p, date) {
+    const summer = p.summer || (p.setting === 'outdoor' && ['Swimming pool', 'Water park'].includes(p.kind) ? (p.lat >= 23 ? ['05-01', '09-15'] : p.lat <= -23 ? ['11-01', '03-31'] : null) : null);
+    if (!summer || !date) return '';
+    const md = date.slice(5);
+    const open = summer[0] <= summer[1] ? md >= summer[0] && md <= summer[1] : md >= summer[0] || md <= summer[1];
+    const m = (x) => MONTHS[Number(x.slice(0, 2)) - 1];
+    return open ? '' : `Outdoor ${p.kind === 'Water park' ? 'water park' : 'pool'}, open ${m(summer[0])} to ${m(summer[1])}`;
+  }
+
   const DAYS = ['Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays', 'Sundays'];
   const dash = (h) => h.replace(/-/g, '–');
   // The hours on a date: { open: 'HH:MM–HH:MM' } or { closed: 'why' }, or null when the website gives none for it.
@@ -209,6 +236,7 @@
       const season = inSeason(p, opts.date);
       let why = '';
       if (season === false) why = opts.date < p.dates.from ? `Opens ${day(p.dates.from)}` : `Closed for the season since ${day(p.dates.to)}`;
+      else if (outOfSummer(p, opts.date)) why = outOfSummer(p, opts.date);
       else if (hoursOn(p, opts.date)?.closed) why = hoursOn(p, opts.date).closed;
       else if (youngest != null && youngest < (p.minAge || 0)) why = `For ages ${p.minAge}+, the youngest is ${youngest}`;
       else if (wet && p.setting === 'outdoor') why = 'Outdoors, and rain is forecast';

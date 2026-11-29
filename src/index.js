@@ -182,6 +182,30 @@ export function weatherOf(code, rainChance) {
 
 // The day's forecast for a day out (Open-Meteo, free, no key; it forecasts 16 days ahead). Cached for 3 hours per
 // place (rounded to ~10 km) and day, so a group changing ages does not ask again.
+// A place's site icon, from DuckDuckGo. When it has none, DuckDuckGo answers 404 with a grey placeholder image that a
+// browser still shows; here that is a bare 404, so the page's <img> fails and the kind's emoji behind it shows instead.
+export async function icon(url, { fetch = globalThis.fetch, cache = globalThis.caches?.default } = {}) {
+  const host = String(url.searchParams.get('host') || '').toLowerCase();
+  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(host) || host.length > 120) return new Response(null, { status: 400 });
+  const key = new Request(`https://maps.flisk.si/cache/icon/v1/${host}`);
+  try {
+    const hit = await cache?.match(key);
+    if (hit) return hit;
+  } catch {}
+  let out = new Response(null, { status: 404, headers: { 'cache-control': 'public, max-age=86400' } });
+  try {
+    const r = await fetch(`https://icons.duckduckgo.com/ip3/${host}.ico`, { signal: AbortSignal.timeout(5000) });
+    const type = r.headers.get('content-type') || '';
+    if (r.ok && type.startsWith('image/')) out = new Response(await r.arrayBuffer(), { headers: { 'content-type': type, 'cache-control': 'public, max-age=604800' } });
+  } catch {
+    return new Response(null, { status: 502 });
+  }
+  try {
+    await cache?.put(key, out.clone());
+  } catch {}
+  return out;
+}
+
 // Day-out place tiles for the world: built every night into the repo's `places` branch (.github/workflows/places.yml),
 // served from there and kept in the edge cache for a day. /places/w/index.json lists the regions built so far.
 const PLACES_RAW = 'https://raw.githubusercontent.com/flisk-sh/maps/places/';
@@ -278,6 +302,7 @@ export async function handle(request, env = {}, deps = {}) {
   }
   if (url.pathname === '/api/route') return route(url, deps);
   if (url.pathname === '/api/weather') return weather(url, deps);
+  if (url.pathname === '/api/icon') return icon(url, deps);
   if (url.pathname.startsWith('/places/w/')) return worldPlaces(url, deps);
   if (url.pathname === '/robots.txt') return new Response('User-agent: *\nAllow: /$\nDisallow: /api/\n', { headers: { 'content-type': 'text/plain' } });
   return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain' } });

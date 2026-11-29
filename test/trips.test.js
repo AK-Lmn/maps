@@ -225,3 +225,39 @@ describe('/places/w/', () => {
     expect((await get('/places/w/index.json', no)).status).toBe(404);
   });
 });
+
+describe('winter and outdoor pools', () => {
+  const winter = { ...base, date: '2026-12-05', want: ['swimming'] };
+  test('De Bosselaar is an outdoor pool, left out in winter and suggested in summer', () => {
+    expect(T.recommend(winter).hidden.find((p) => p.id === 'bosselaar').why).toBe('Outdoor pool, open May to Aug');
+    expect(names(T.recommend({ ...winter, date: '2027-07-10', weather: 'sun' }))).toContain('bosselaar');
+    expect(T.known({ name: 'De Bosselaar', lat: 51.63928, lon: 4.60679 })?.id).toBe('bosselaar');
+  });
+  test('any outdoor pool from the map waits for summer; south of the tropics summer is December', () => {
+    const pool = (lat) => T.shapeElement({ type: 'node', id: lat, lat, lon: 4.6, tags: { leisure: 'swimming_pool', name: 'Buitenbad X', covered: 'no' } });
+    expect(T.recommend(winter, [pool(51.6)]).hidden[0].why).toBe('Outdoor pool, open May to Sep');
+    expect(T.recommend({ ...winter, from: { lat: -33.9, lon: 4.6 } }, [pool(-33.9)]).fits).toHaveLength(1);
+    expect(T.recommend({ ...winter, from: { lat: 5, lon: 4.6 } }, [pool(5)]).fits).toHaveLength(1);
+  });
+});
+
+describe('/api/icon', () => {
+  const get = (p, f) => handle(new Request(`https://maps.flisk.si${p}`), {}, { cache: null, fetch: f });
+  test('a site with no icon is a plain 404, so the emoji shows', async () => {
+    const r = await get('/api/icon?host=klimhal.nl', async () => new Response('png', { status: 404, headers: { 'content-type': 'image/png' } }));
+    expect(r.status).toBe(404);
+  });
+  test('an icon passes through; a bad host is refused', async () => {
+    let asked = '';
+    const r = await get('/api/icon?host=efteling.com', async (u) => ((asked = String(u)), new Response('ico', { headers: { 'content-type': 'image/x-icon' } })));
+    expect(asked).toBe('https://icons.duckduckgo.com/ip3/efteling.com.ico');
+    expect(r.status).toBe(200);
+    expect((await get('/api/icon?host=../x', async () => new Response('x'))).status).toBe(400);
+  });
+});
+
+test('us/arizona is built as us-arizona', async () => {
+  const { leaves } = await import('../scripts/places-world.js');
+  const f = (id, parent) => ({ properties: { id, name: id, parent, urls: { pbf: `https://x/${id}.pbf` } } });
+  expect(leaves([f('north-america'), f('us', 'north-america'), f('us/arizona', 'us')]).map((r) => r.id)).toEqual(['us-arizona']);
+});
