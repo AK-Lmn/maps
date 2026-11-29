@@ -14,7 +14,34 @@
     d.setDate(d.getDate() + ((6 - d.getDay() + 7) % 7 || 7));
     return iso(d);
   };
-  const S = { adults: 2, kids: [], date: nextSaturday(), pick: 'auto', want: [], from: null, forecast: null, open: false };
+  const plusDays = (n) => {
+    const d = new Date();
+    d.setDate(d.getDate() + n);
+    return iso(d);
+  };
+  // The group rarely changes, so it is remembered in this browser and shown as one line until "Change".
+  const KEY = 'flisk-maps-dayout-group';
+  const saved = (() => {
+    try {
+      const g = JSON.parse(localStorage.getItem(KEY) || 'null');
+      const okAge = (a) => Number.isInteger(a) && a >= 0 && a <= 17;
+      return g && Number.isInteger(g.adults) && g.adults >= 1 && g.adults <= 20 && Array.isArray(g.kids) && g.kids.length <= 10 && g.kids.every(okAge) ? g : null;
+    } catch {
+      return null;
+    }
+  })();
+  const S = { adults: saved?.adults ?? 2, kids: saved?.kids ?? [], whoDone: !!saved, date: nextSaturday(), pick: 'auto', want: [], from: null, forecast: null, open: false };
+  const saveGroup = () => {
+    try {
+      localStorage.setItem(KEY, JSON.stringify({ adults: S.adults, kids: S.kids }));
+    } catch {}
+  };
+  const groupLine = () => {
+    const a = `${S.adults} ${S.adults === 1 ? 'adult' : 'adults'}`;
+    if (!S.kids.length) return a;
+    const ages = S.kids.map((x) => (x === 0 ? 'under 1' : String(x))).join(', ');
+    return `${a}, ${S.kids.length} ${S.kids.length === 1 ? 'child' : 'children'} (${ages})`;
+  };
   let pins = [];
   let asked = '';
 
@@ -87,6 +114,17 @@
       )
       .join('');
     const who = res.youngest != null ? `${res.people} people. The youngest is ${res.youngest}, so every place here is fine from that age.` : `${res.people} ${res.people === 1 ? 'adult' : 'adults'}, no age limit.`;
+    const whoSec = S.whoDone
+      ? `<section class="whodone"><h3>Who's going</h3><div class="kid"><span>${esc(groupLine())}</span><button type="button" class="lnk" data-t="who">Change</button></div></section>`
+      : `<section><h3>Who's going</h3><div class="kid"><span>Adults</span><div class="step"><button type="button" class="rb" data-t="ad-" aria-label="One adult fewer">−</button><b>${S.adults}</b><button type="button" class="rb" data-t="ad+" aria-label="One adult more">+</button></div></div>${kids}<button type="button" class="add" data-t="kid">+ Add a child</button><p class="who">${esc(who)}</p><button type="button" class="done" data-t="whodone">Done</button></section>`;
+    const days = [
+      ['Today', plusDays(0)],
+      ['Tomorrow', plusDays(1)],
+      ['Saturday', nextSaturday()],
+    ]
+      .filter(([, d], i, a) => a.findIndex(([, x]) => x === d) === i) // on a Friday, tomorrow is Saturday: show it once
+      .map(([t, d]) => `<button type="button" class="seg${S.date === d ? ' on' : ''}" data-t="day:${d}" aria-pressed="${S.date === d}">${t}</button>`)
+      .join('');
     const wx = ['auto', 'sun', 'cloud', 'rain'].map((k) => `<button type="button" class="seg${S.pick === k ? ' on' : ''}" data-t="wx:${k}" aria-pressed="${S.pick === k}">${k === 'auto' ? 'Forecast' : WX[k]}</button>`).join('');
     const want = T.INTERESTS.map(([k, t]) => `<button type="button" class="chip${S.want.includes(k) ? ' on' : ''}" data-t="want:${k}" aria-pressed="${S.want.includes(k)}">${esc(t)}</button>`).join('');
     const seasonal = res.fits.filter((p) => p.seasonal);
@@ -103,8 +141,8 @@
     const hid = res.hidden.length ? `<div class="hid"><div class="fh">Left out, and why</div>${res.hidden.map((p) => `<div><span>${esc(p.name)}</span><small>${esc(p.why)}</small></div>`).join('')}</div>` : '';
     panel.innerHTML = `<div class="trip"><div class="th"><h2>Day out ideas</h2><button class="ib" data-t="close" aria-label="Close day out ideas">✕</button></div>
 <p class="from">From ${S.from.mine ? 'your location' : 'the middle of the map'}${S.from.mine ? '' : ' · <button type="button" class="lnk" data-t="me">use my location</button>'}</p>
-<section><h3>Who's going</h3><div class="kid"><span>Adults</span><div class="step"><button type="button" class="rb" data-t="ad-" aria-label="One adult fewer">−</button><b>${S.adults}</b><button type="button" class="rb" data-t="ad+" aria-label="One adult more">+</button></div></div>${kids}<button type="button" class="add" data-t="kid">+ Add a child</button><p class="who">${esc(who)}</p></section>
-<section><h3><label for="tdate">When</label></h3><input id="tdate" type="date" value="${S.date}" min="${iso(new Date())}"></section>
+${whoSec}
+<section><h3><label for="tdate">When</label></h3><div class="segs days">${days}</div><input id="tdate" type="date" value="${S.date}" min="${iso(new Date())}"></section>
 <section><h3>Weather</h3><div class="segs">${wx}</div><p class="who">${esc(forecastLine())}</p></section>
 <section><h3>What do you feel like?</h3><div class="chips">${want}</div></section>
 <section><h3>Suggested for you</h3>${band}${list}${hid}</section>
@@ -147,6 +185,15 @@
     if (k === 'kid-') S.kids[i] = Math.max(0, S.kids[i] - 1);
     if (k === 'kid+') S.kids[i] = Math.min(17, S.kids[i] + 1);
     if (k === 'kidx') S.kids.splice(i, 1);
+    if (k === 'who') S.whoDone = false;
+    if (k === 'whodone') {
+      S.whoDone = true;
+      saveGroup();
+    }
+    if (k === 'day' && /^\d{4}-\d{2}-\d{2}$/.test(v) && v !== S.date) {
+      S.date = v;
+      void loadForecast();
+    }
     if (k === 'wx') S.pick = v;
     if (k === 'want') S.want = S.want.includes(v) ? S.want.filter((x) => x !== v) : [...S.want, v];
     if (k === 'go') {
