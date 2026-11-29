@@ -46,7 +46,7 @@
     "model-deprecation": "report",
     "llm-surface": "report"
   },
-  "status": "active",
+  "status": "production",
   "owner": "@odykyi",
   "north_star": {
     "metric": "seconds from asking for a family day out near Breda to the places that fit",
