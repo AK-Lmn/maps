@@ -228,6 +228,7 @@
     const kids = (opts.kids || []).filter((a) => Number.isFinite(a) && a >= 0);
     const youngest = kids.length ? Math.min(...kids) : null;
     const wet = opts.weather === 'rain';
+    const indoorOnly = opts.indoor === true; // "indoor please": outdoor places are left out, and not-known ones come after the indoor ones
     const want = opts.want || [];
     const fits = [];
     const hidden = [];
@@ -239,6 +240,7 @@
       else if (outOfSummer(p, opts.date)) why = outOfSummer(p, opts.date);
       else if (hoursOn(p, opts.date)?.closed) why = hoursOn(p, opts.date).closed;
       else if (youngest != null && youngest < (p.minAge || 0)) why = `For ages ${p.minAge}+, the youngest is ${youngest}`;
+      else if (indoorOnly && p.setting === 'outdoor') why = 'Outdoors, and you asked for indoor';
       else if (wet && p.setting === 'outdoor') why = 'Outdoors, and rain is forecast';
       else if (want.length && !p.tags.some((t) => want.includes(t))) why = 'Not what you picked';
       // open: the hours that day; undefined for a place only the map has (no hours known, so no badge).
@@ -247,7 +249,7 @@
       else fits.push(out);
     }
     // Seasonal first, then (in rain) indoor before partly indoor before not-known; then the hand-checked places, then distance.
-    const rank = (p) => (p.seasonal ? 0 : 10) + (wet ? { indoor: 0, mixed: 1, unknown: 2 }[p.setting] ?? 3 : 0);
+    const rank = (p) => (p.seasonal ? 0 : 10) + (wet || indoorOnly ? { indoor: 0, mixed: 1, unknown: 2 }[p.setting] ?? 3 : 0);
     fits.sort((a, b) => rank(a) - rank(b) || (a.km ?? 0) - (b.km ?? 0));
     return { fits, hidden, youngest, people: (opts.adults || 0) + kids.length };
   }

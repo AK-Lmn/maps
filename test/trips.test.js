@@ -328,3 +328,39 @@ describe('day out over HTTP and MCP', () => {
     expect(r.result.structuredContent.places.length).toBeGreaterThan(0);
   });
 });
+
+describe('indoor only', () => {
+  const places = T.merge([
+    T.shapeElement({ type: 'node', id: 1, lat: 51.6, lon: 4.7, tags: { leisure: 'indoor_play', name: 'Monkey Town' } }),
+    T.shapeElement({ type: 'node', id: 2, lat: 51.6, lon: 4.7, tags: { leisure: 'playground', name: 'Speeltuin West' } }),
+    T.shapeElement({ type: 'node', id: 3, lat: 51.6, lon: 4.7, tags: { leisure: 'swimming_pool', name: 'Zwembad X' } }),
+  ]);
+  const opts = { ...base, date: '2026-12-05', weather: 'cloud', km: 25 };
+  test('outdoor places are left out with the reason, not-known ones come after the indoor ones', () => {
+    const r = T.recommend({ ...opts, indoor: true }, places);
+    expect(r.fits.map((p) => p.name).filter((n) => ['Monkey Town', 'Speeltuin West', 'Zwembad X'].includes(n))).toEqual(['Monkey Town', 'Zwembad X']);
+    expect(r.hidden.find((p) => p.name === 'Speeltuin West').why).toBe('Outdoors, and you asked for indoor');
+    expect(T.recommend(opts, places).fits.map((p) => p.name)).toContain('Speeltuin West');
+  });
+  test('over HTTP and MCP: indoor=true, no outdoor place and no outdoor noise in the left-out list', async () => {
+    const { readFileSync, existsSync } = require('node:fs');
+    const deps = {
+      cache: null,
+      assets: async (path) => {
+        const f = new URL(`../public${path}`, import.meta.url);
+        return existsSync(f) ? new Response(readFileSync(f)) : new Response('no', { status: 404 });
+      },
+      fetch: async (u) => (String(u).includes('open-meteo') ? Response.json({ daily: { weather_code: [3], precipitation_probability_max: [5], temperature_2m_max: [8] } }) : new Response('no', { status: 404 })),
+    };
+    const get = (q) => handle(new Request(`https://maps.flisk.si/api/dayout?${q}`), { PUBLIC_ORIGIN: 'https://maps.flisk.si' }, deps);
+    const all = await (await get('near=51.589,4.776&date=2026-12-05&kids=5&limit=30')).json();
+    const d = await (await get('near=51.589,4.776&date=2026-12-05&kids=5&limit=30&indoor=true')).json();
+    expect(all.places.some((p) => p.setting === 'outdoor')).toBe(true);
+    expect(d.indoor).toBe(true);
+    expect(d.places.length).toBeGreaterThan(5);
+    expect(d.places.every((p) => p.setting !== 'outdoor')).toBe(true);
+    expect(d.left_out.every((p) => p.why !== 'Outdoors, and you asked for indoor')).toBe(true);
+    const mcp = await (await handle(new Request('https://maps.flisk.si/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'plan_day_out', arguments: { near: '51.589,4.776', indoor: true, date: '2026-12-05' } } }) }), { PUBLIC_ORIGIN: 'https://maps.flisk.si' }, deps)).json();
+    expect(mcp.result.structuredContent.places.every((p) => p.setting !== 'outdoor')).toBe(true);
+  });
+});
