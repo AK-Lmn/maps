@@ -71,12 +71,13 @@
   let asked = '';
   let askedNear = '';
   const SHOW = 20;
-  const RADII = [5, 10, 25, 50];
+  const RADII = T.RADII;
 
-  // Real places around "from". Where we have built place tiles (public/places/<region>/, from an OpenStreetMap extract)
-  // they come from there, fast and always; elsewhere from Overpass, which asks browser tools, not servers, to use it and
-  // is often busy: one query per ~2 km square and radius, kept for the session. Then merged with the hand-checked list.
-  const REGIONS = ['nl'];
+  // Real places around "from". Where we have built place tiles they come from there, fast and always: the Netherlands
+  // in public/places/nl/, the rest of the world in /places/w/, which a nightly job fills in region by region from
+  // OpenStreetMap (.github/workflows/places.yml). Elsewhere from Overpass, which asks browser tools, not servers, to use
+  // it and is often busy: one query per ~2 km square and radius, kept for the session. Then merged with the hand-checked list.
+  const LOCAL = ['nl'];
   const stored = (k) => {
     try {
       return JSON.parse(sessionStorage.getItem(k) || 'null');
@@ -92,15 +93,31 @@
       return null;
     }
   };
-  let indexes = null;
+  // Each region: { base, bbox, cells? } (cells come with the region's own index, asked for only when it is near).
+  let regions = null;
+  const regionIndex = {};
   async function fromTiles(lat, lon, km) {
-    indexes ||= (await Promise.all(REGIONS.map((r) => getJson(`/places/${r}/index.json`)))).filter(Boolean);
-    const idx = indexes.find((i) => T.inBox(i.bbox, lat, lon));
-    if (!idx) return null;
-    const cells = T.cellsAround(lat, lon, km).filter((c) => idx.cells.includes(c));
-    const tiles = await Promise.all(cells.map((c) => getJson(`/places/${idx.region}/${c}.json`)));
-    if (tiles.some((t) => !t)) return null;
-    return tiles.flat().filter((p) => (p.tags[0] !== 'playground' || T.km({ lat, lon }, p) <= 15) && T.km({ lat, lon }, p) <= km);
+    if (!regions) {
+      const [local, world] = await Promise.all([Promise.all(LOCAL.map((r) => getJson(`/places/${r}/index.json`))), getJson('/places/w/index.json')]);
+      regions = [
+        ...local.filter(Boolean).map((i) => ({ base: `/places/${i.region}/`, bbox: i.bbox, cells: i.cells })),
+        ...Object.entries(world?.regions || {}).map(([id, r]) => ({ base: `/places/w/${id}/`, bbox: r.bbox })),
+      ];
+    }
+    const near = regions.filter((r) => T.boxNear(r.bbox, lat, lon, km));
+    if (!near.some((r) => T.inBox(r.bbox, lat, lon))) return null;
+    const want = T.cellsAround(lat, lon, km);
+    const lists = await Promise.all(
+      near.map(async (r) => {
+        const cells = r.cells || (regionIndex[r.base] ||= getJson(`${r.base}index.json`).then((i) => i?.cells || []));
+        const have = (await cells).filter((c) => want.includes(c));
+        const tiles = await Promise.all(have.map((c) => getJson(`${r.base}${c}.json`)));
+        return tiles.some((t) => !t) ? null : tiles.flat();
+      }),
+    );
+    if (lists.some((l) => !l)) return null;
+    const seen = new Set();
+    return lists.flat().filter((p) => !seen.has(p.id) && seen.add(p.id) && (p.tags[0] !== 'playground' || T.km({ lat, lon }, p) <= 15) && T.km({ lat, lon }, p) <= km);
   }
   async function overpass(lat, lon, km) {
     const body = `data=${encodeURIComponent(T.overpassQuery(lat, lon, km))}`;
@@ -161,7 +178,7 @@
   // of place underneath, which shows when the icon is missing or blocked.
   const KIND_ICON = {
     'Theme park': '🎢', 'Swimming pool': '🏊', 'Water park': '🏊', 'Safari park': '🦒', 'Zoo': '🦁', 'Petting farm': '🐐', 'Aquarium': '🐠', 'Model world': '🏘️',
-    'Museum': '🏛️', 'Ice rink': '⛸️', 'Recreation farm': '🐐', 'Playground': '🛝', 'Indoor playground': '🧸', 'Climbing': '🧗', 'Bowling': '🎳', 'Trampoline park': '🤸',
+    'Museum': '🏛️', 'Ice rink': '⛸️', 'Recreation farm': '🐐', 'Playground': '🛝', 'Indoor playground': '🧸', 'Climbing': '🧗', 'Bowling': '🎳', 'Trampoline park': '🤸', 'Sight': '⭐', 'National park': '🏞️',
   };
   const host = (u) => {
     try {

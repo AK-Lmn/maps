@@ -163,6 +163,7 @@
     ['playground', 'Playgrounds'],
     ['bowling', 'Bowling'],
     ['active', 'Climbing & trampolines'],
+    ['sights', 'Sights & nature'],
   ];
 
   const R = 6371;
@@ -275,7 +276,7 @@
   // say), and min_age when tagged.
   // The main public server first, then two public mirrors: the main one says "at capacity" at busy hours.
   const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
-  const RADII = [5, 10, 25, 50];
+  const RADII = [5, 10, 25, 50, 100];
   const PLAYGROUND_KM = 15; // named playgrounds are many: further than this they are noise
   const MAX = 600;
 
@@ -287,6 +288,8 @@
   nwr${at(r)}[leisure~"^(indoor_play|water_park|ice_rink|bowling_alley|trampoline_park|swimming_pool|sports_centre)$"][name];
   nwr${at(pr)}[leisure=playground][name];
   nwr${at(r)}[tourism~"^(zoo|theme_park|museum|aquarium)$"][name];
+  nwr${at(r)}[tourism=attraction][name][wikidata];
+  nwr${at(r)}[boundary=national_park][name];
   );out center tags ${MAX};`;
   }
 
@@ -357,8 +360,14 @@
           case 'theme_park':
             [kind, tag, setting] = ['Theme park', 'rides', settingOf(t, 'outdoor')];
             break;
+          case 'attraction':
+            // Only the ones with a Wikidata item: the rest are mostly a statue or a bench someone liked.
+            if (!t.wikidata) return null;
+            [kind, tag, setting] = ['Sight', 'sights', settingOf(t, yes(t.building) ? 'indoor' : 'unknown')];
+            break;
           default:
-            return null;
+            if (t.boundary === 'national_park' || ((t.boundary === 'protected_area' || t.leisure === 'nature_reserve') && t.protect_class === '2')) [kind, tag, setting] = ['National park', 'sights', 'outdoor'];
+            else return null;
         }
     }
     const min = Number.parseInt(t.min_age, 10);
@@ -407,8 +416,15 @@
     return [...out];
   }
   const inBox = (b, lat, lon) => !!b && lat >= b[0] && lat <= b[2] && lon >= b[1] && lon <= b[3];
+  // Does a circle of `radius` km around a point reach into box b ([south, west, north, east])?
+  function boxNear(b, lat, lon, radius) {
+    if (!b) return false;
+    const dLat = radius / 111;
+    const dLon = radius / (111 * Math.max(0.2, Math.cos(rad(lat))));
+    return lat + dLat >= b[0] && lat - dLat <= b[2] && lon + dLon >= b[1] && lon - dLon <= b[3];
+  }
 
-  const api = { PLACES, known, merge, cellOf, cellsAround, inBox, OVERPASS, RADII, overpassQuery, shapeElement, shapeAll, INTERESTS, km, inSeason, hoursOn, recommend, badges, day };
+  const api = { PLACES, known, merge, cellOf, cellsAround, inBox, boxNear, OVERPASS, RADII, overpassQuery, shapeElement, shapeAll, INTERESTS, km, inSeason, hoursOn, recommend, badges, day };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.FliskTrips = api;
 })(typeof self !== 'undefined' ? self : this);

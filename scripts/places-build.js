@@ -1,17 +1,18 @@
 // Step 2 of building the day-out place files: shape the extracted elements with the page's own rules and write them
 // as half-degree tiles the page loads around a point.
-//   bun scripts/places-build.js elements.json nl
-// -> public/places/<region>/index.json { region, built, bbox, cells } and public/places/<region>/<lat>_<lon>.json
+//   bun scripts/places-build.js elements.json nl [out-dir]
+// -> <out-dir>/<region>/index.json { region, built, bbox, cells } and <out-dir>/<region>/<lat>_<lon>.json
+// out-dir is public/places by default; the nightly world run (scripts/places-world.js) writes to the places branch.
 // The whole run, from a fresh Geofabrik extract (see scripts/places-extract.py):
 //   curl -LO https://download.geofabrik.de/europe/netherlands-latest.osm.pbf
 //   python scripts/places-extract.py netherlands-latest.osm.pbf > elements.json && bun scripts/places-build.js elements.json nl
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 const T = require('../public/trips.js');
 
-const [file, region] = process.argv.slice(2);
-if (!file || !/^[a-z]{2,20}$/.test(region || '')) throw new Error('usage: bun scripts/places-build.js elements.json <region>');
+const [file, region, out] = process.argv.slice(2);
+if (!file || !/^[a-z0-9][a-z0-9-]{1,60}$/.test(region || '')) throw new Error('usage: bun scripts/places-build.js elements.json <region> [out-dir]');
 const places = T.shapeAll(await Bun.file(file).json());
-const dir = new URL(`../public/places/${region}/`, import.meta.url);
+const dir = out ? new URL(`${region}/`, `file://${require('node:path').resolve(out)}/`) : new URL(`../public/places/${region}/`, import.meta.url);
 mkdirSync(dir, { recursive: true });
 for (const f of readdirSync(dir)) rmSync(new URL(f, dir));
 
