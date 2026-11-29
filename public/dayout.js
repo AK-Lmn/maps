@@ -85,6 +85,22 @@
     if (S.open) paint();
   }
 
+  // A logo per place: the site's own icon (the same icon service search.flisk.si uses), and an emoji for the kind
+  // of place underneath, which shows when the icon is missing or blocked.
+  const KIND_ICON = { 'Theme park': '🎢', 'Swimming pool': '🏊', 'Safari park': '🦒', 'Model world': '🏘️', 'Ice rink': '⛸️', 'Recreation farm': '🐐' };
+  const host = (u) => {
+    try {
+      return new URL(u).hostname.replace(/^www\./, '');
+    } catch {
+      return '';
+    }
+  };
+  const logo = (p, n) => {
+    const h = p.logo === false ? '' : host(p.web);
+    const img = h ? `<img src="https://icons.duckduckgo.com/ip3/${esc(h)}.ico" alt="" loading="lazy" referrerpolicy="no-referrer">` : '';
+    return `<span class="logo" aria-hidden="true">${KIND_ICON[p.kind] || '📍'}${img}<span class="n">${n}</span></span>`;
+  };
+
   const WX = { sun: 'Sunny', cloud: 'Cloudy', rain: 'Rain' };
   function forecastLine() {
     if (S.pick !== 'auto') return S.pick === 'rain' ? 'Outdoor-only places are hidden, indoor ones come first.' : 'Outdoor places stay in the list.';
@@ -159,7 +175,7 @@
     const list = res.fits.length
       ? `<ol class="tlist">${res.fits
           .map(
-            (p, i) => `<li><button type="button" data-t="go:${esc(p.id)}"><span class="n">${i + 1}</span><span class="tb"><b>${esc(p.name)}</b><small>${esc(p.kind)} · ${p.km} km away</small><span class="badges">${T.badges(p, w)
+            (p, i) => `<li><button type="button" data-t="go:${esc(p.id)}">${logo(p, i + 1)}<span class="tb"><b>${esc(p.name)}</b><small>${esc(p.kind)} · ${p.km} km away</small><span class="badges">${T.badges(p, w)
               .map((b) => `<span class="badge ${b.tone}">${esc(b.text)}</span>`)
               .join('')}</span><span class="why">${esc(p.note)}</span></span></button></li>`,
           )
@@ -193,6 +209,8 @@ ${S.done.has('want') ? shut1('What do you feel like?', wantLine, 'want') : `<sec
   }
 
   btn.addEventListener('click', () => (S.open && panel.querySelector('.trip') ? shut() : open())); // a place card may have taken the panel
+  // A place without an icon: drop the broken image so the kind emoji under it shows.
+  panel.addEventListener('error', (e) => (e.target.tagName === 'IMG' && e.target.closest('.logo') ? e.target.remove() : null), true);
   panel.addEventListener('change', (e) => {
     if (S.open && e.target.id === 'tdate' && /^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) {
       S.date = e.target.value;

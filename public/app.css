@@ -160,6 +160,9 @@ details.hours ul{list-style:none;margin:6px 0 0 36px;padding:0;color:#3c4043;fon
 .tlist button{display:flex;gap:10px;width:100%;padding:10px;border:1px solid #e8eaed;border-radius:12px;background:#fff;text-align:left;cursor:pointer;font:inherit;color:inherit}
 .tlist button:hover{border-color:#1a73e8}
 .tlist .n,.tpin{flex:none;display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:#137333;color:#fff;font:700 13px Geist,system-ui,sans-serif}
+.logo{position:relative;flex:none;display:grid;place-items:center;width:44px;height:44px;border:1px solid #e8eaed;border-radius:10px;background:#f8f9fa;font-size:22px;line-height:1}
+.logo img{position:absolute;inset:6px;width:30px;height:30px;object-fit:contain;background:#f8f9fa}
+.tlist .logo .n{position:absolute;top:-7px;left:-7px;width:20px;height:20px;font-size:11px;box-shadow:0 0 0 2px #fff}
 .tb{display:flex;flex-direction:column;gap:4px;min-width:0}.tb small{color:#5f6368}
 .why{font-size:12px;color:#3c4043}
 .badges{display:flex;flex-wrap:wrap;gap:4px}
