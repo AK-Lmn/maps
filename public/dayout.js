@@ -14,9 +14,82 @@
     d.setDate(d.getDate() + ((6 - d.getDay() + 7) % 7 || 7));
     return iso(d);
   };
-  const S = { adults: 2, kids: [], date: nextSaturday(), pick: 'auto', want: [], from: null, forecast: null, open: false };
+  const tomorrow = () => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    return iso(d);
+  };
+  const S = { adults: 2, kids: [], date: nextSaturday(), pick: 'auto', want: [], from: null, forecast: null, open: false, km: 25, places: T.PLACES, nearby: null, more: false };
   let pins = [];
   let asked = '';
+  let askedNear = '';
+  const SHOW = 20;
+  const T_RADII = [5, 10, 25, 50];
+
+  // Real places around "from". Where we have built place tiles (public/places/<region>/, from an OpenStreetMap extract)
+  // they come from there, fast and always; elsewhere from Overpass, which asks browser tools, not servers, to use it and
+  // is often busy: one query per ~2 km square and radius, kept for the session. Then merged with the hand-checked list.
+  const REGIONS = ['nl'];
+  const stored = (k) => {
+    try {
+      return JSON.parse(sessionStorage.getItem(k) || 'null');
+    } catch {
+      return null;
+    }
+  };
+  const getJson = async (u) => {
+    try {
+      const r = await fetch(u);
+      return r.ok ? await r.json() : null;
+    } catch {
+      return null;
+    }
+  };
+  let indexes = null;
+  async function fromTiles(lat, lon, km) {
+    indexes ||= (await Promise.all(REGIONS.map((r) => getJson(`/places/${r}/index.json`)))).filter(Boolean);
+    const idx = indexes.find((i) => T.inBox(i.bbox, lat, lon));
+    if (!idx) return null;
+    const cells = T.cellsAround(lat, lon, km).filter((c) => idx.cells.includes(c));
+    const tiles = await Promise.all(cells.map((c) => getJson(`/places/${idx.region}/${c}.json`)));
+    if (tiles.some((t) => !t)) return null;
+    return tiles.flat().filter((p) => (p.tags[0] !== 'playground' || T.km({ lat, lon }, p) <= 15) && T.km({ lat, lon }, p) <= km);
+  }
+  async function overpass(lat, lon, km) {
+    const body = `data=${encodeURIComponent(T.overpassQuery(lat, lon, km))}`;
+    for (const url of T.OVERPASS) {
+      try {
+        const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(20000) });
+        if (r.ok) return T.shapeAll(await r.json());
+      } catch {}
+    }
+    return null;
+  }
+  async function loadNearby() {
+    const la = Math.round(S.from.lat * 50) / 50;
+    const lo = Math.round(S.from.lon * 50) / 50;
+    const key = `dayout:v1:${la},${lo},${S.km}`;
+    if (askedNear === key) return;
+    askedNear = key;
+    let places = await fromTiles(S.from.lat, S.from.lon, S.km);
+    if (askedNear !== key) return;
+    if (!places) places = stored(key);
+    if (!places) {
+      S.nearby = 'loading';
+      if (S.open) paint();
+      places = await overpass(la, lo, S.km);
+      if (askedNear !== key) return;
+      if (places) {
+        try {
+          sessionStorage.setItem(key, JSON.stringify(places));
+        } catch {}
+      }
+    }
+    S.nearby = places ? places.length : 'failed';
+    if (!places) askedNear = ''; // a later open tries again
+    S.places = T.merge(places || []);
+    if (S.open) paint();
+  }
 
   const weather = () => (S.pick === 'auto' ? S.forecast?.weather || 'unknown' : S.pick);
 
@@ -79,8 +152,9 @@
 
   function paint() {
     const w = weather();
-    const res = T.recommend({ from: S.from, date: S.date, kids: S.kids, adults: S.adults, weather: w, want: S.want });
-    drawPins(res.fits, res.hidden);
+    const res = T.recommend({ from: S.from, km: S.km, date: S.date, kids: S.kids, adults: S.adults, weather: w, want: S.want }, S.places);
+    const shown = S.more ? res.fits : res.fits.slice(0, SHOW);
+    drawPins(shown, []);
     const kids = S.kids
       .map(
         (a, i) => `<div class="kid"><span>Child ${i + 1}</span><div class="step"><button type="button" class="rb" data-t="kid-:${i}" aria-label="Younger">−</button><b>${a === 0 ? 'Under 1' : `${a} ${a === 1 ? 'year' : 'years'}`}</b><button type="button" class="rb" data-t="kid+:${i}" aria-label="Older">+</button><button type="button" class="ib" data-t="kidx:${i}" aria-label="Remove child ${i + 1}">✕</button></div></div>`,
@@ -89,26 +163,35 @@
     const who = res.youngest != null ? `${res.people} people. The youngest is ${res.youngest}, so every place here is fine from that age.` : `${res.people} ${res.people === 1 ? 'adult' : 'adults'}, no age limit.`;
     const wx = ['auto', 'sun', 'cloud', 'rain'].map((k) => `<button type="button" class="seg${S.pick === k ? ' on' : ''}" data-t="wx:${k}" aria-pressed="${S.pick === k}">${k === 'auto' ? 'Forecast' : WX[k]}</button>`).join('');
     const want = T.INTERESTS.map(([k, t]) => `<button type="button" class="chip${S.want.includes(k) ? ' on' : ''}" data-t="want:${k}" aria-pressed="${S.want.includes(k)}">${esc(t)}</button>`).join('');
+    const days = [
+      [iso(new Date()), 'Today'],
+      [tomorrow(), 'Tomorrow'],
+      [nextSaturday(), 'Saturday'],
+    ];
+    const dayBtns = days.map(([d, t]) => `<button type="button" class="seg${S.date === d ? ' on' : ''}" data-t="day:${d}" aria-pressed="${S.date === d}">${t}</button>`).join('');
+    const radius = T_RADII.map((k) => `<button type="button" class="seg${S.km === k ? ' on' : ''}" data-t="km:${k}" aria-pressed="${S.km === k}">${k} km</button>`).join('');
+    const status = S.nearby === 'loading' ? '<p class="who"><span class="spin"></span> Finding playgrounds, pools, zoos and more around you…</p>' : S.nearby === 'failed' ? '<p class="who">The map\'s places could not be loaded just now, so only our hand-checked places are shown.</p>' : '';
     const seasonal = res.fits.filter((p) => p.seasonal);
     const band = seasonal.length ? `<div class="season"><b>Only this season</b><span>Open around your day and gone in a few weeks, so they come first.</span>${seasonal.map((p) => `<button type="button" data-t="go:${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div>` : '';
     const list = res.fits.length
-      ? `<ol class="tlist">${res.fits
+      ? `<ol class="tlist">${shown
           .map(
-            (p, i) => `<li><button type="button" data-t="go:${esc(p.id)}"><span class="n">${i + 1}</span><span class="tb"><b>${esc(p.name)}</b><small>${esc(p.kind)} · ${p.km} km away</small><span class="badges">${T.badges(p, w)
+            (p, i) => `<li><button type="button" data-t="go:${esc(p.id)}"><span class="n">${i + 1}</span><span class="tb"><b>${esc(p.name)}</b><small>${esc(p.kind)}${p.town ? ` · ${esc(p.town)}` : ''} · ${p.km} km away</small><span class="badges">${T.badges(p, w)
               .map((b) => `<span class="badge ${b.tone}">${esc(b.text)}</span>`)
-              .join('')}</span><span class="why">${esc(p.note)}</span></span></button></li>`,
+              .join('')}</span>${p.note ? `<span class="why">${esc(p.note)}</span>` : p.hours ? `<span class="why">Hours on the map: ${esc(p.hours)}</span>` : ''}</span></button></li>`,
           )
-          .join('')}</ol>`
-      : '<p class="none">Nothing fits all of you. Pick fewer things, or see below why places were left out.</p>';
-    const hid = res.hidden.length ? `<div class="hid"><div class="fh">Left out, and why</div>${res.hidden.map((p) => `<div><span>${esc(p.name)}</span><small>${esc(p.why)}</small></div>`).join('')}</div>` : '';
+          .join('')}</ol>${res.fits.length > shown.length ? `<button type="button" class="add" data-t="more">Show all ${res.fits.length}</button>` : ''}`
+      : S.nearby === 'loading' ? '' : '<p class="none">Nothing fits all of you. Pick fewer things, a wider radius, or see below why places were left out.</p>';
+    const out = res.hidden.filter((p) => p.why !== 'Not what you picked').slice(0, 12); // "not what you picked" would list half the map
+    const hid = out.length ? `<div class="hid"><div class="fh">Left out, and why</div>${out.map((p) => `<div><span>${esc(p.name)}</span><small>${esc(p.why)}</small></div>`).join('')}</div>` : '';
     panel.innerHTML = `<div class="trip"><div class="th"><h2>Day out ideas</h2><button class="ib" data-t="close" aria-label="Close day out ideas">✕</button></div>
-<p class="from">From ${S.from.mine ? 'your location' : 'the middle of the map'}${S.from.mine ? '' : ' · <button type="button" class="lnk" data-t="me">use my location</button>'}</p>
+<p class="from">Near ${S.from.mine ? 'you' : 'the middle of the map'}${S.from.mine ? '' : ' · <button type="button" class="lnk" data-t="me">use my location</button>'}</p><div class="segs">${radius}</div>
 <section><h3>Who's going</h3><div class="kid"><span>Adults</span><div class="step"><button type="button" class="rb" data-t="ad-" aria-label="One adult fewer">−</button><b>${S.adults}</b><button type="button" class="rb" data-t="ad+" aria-label="One adult more">+</button></div></div>${kids}<button type="button" class="add" data-t="kid">+ Add a child</button><p class="who">${esc(who)}</p></section>
-<section><h3><label for="tdate">When</label></h3><input id="tdate" type="date" value="${S.date}" min="${iso(new Date())}"></section>
+<section><h3><label for="tdate">When</label></h3><div class="days">${dayBtns}<input id="tdate" type="date" value="${S.date}" min="${iso(new Date())}" aria-label="Another day"></div></section>
 <section><h3>Weather</h3><div class="segs">${wx}</div><p class="who">${esc(forecastLine())}</p></section>
 <section><h3>What do you feel like?</h3><div class="chips">${want}</div></section>
-<section><h3>Suggested for you</h3>${band}${list}${hid}</section>
-<p class="note">Places on this list have extra facts (ages, indoor or outdoor, season) checked by hand. Check opening times before you go.</p></div>`;
+<section><h3>Suggested for you${res.fits.length ? ` <small>${res.fits.length} within ${S.km} km</small>` : ''}</h3>${status}${band}${list}${hid}</section>
+<p class="note">Places come from OpenStreetMap, with ages, indoor or outdoor and seasons as the map has them; a few are checked by hand. Check opening times before you go.</p></div>`;
     panel.hidden = false;
   }
 
@@ -118,6 +201,18 @@
     if (!S.from) S.from = M.here();
     paint();
     void loadForecast();
+    void loadNearby();
+    // "Near me": ask for the position once; until (or unless) it comes, the middle of the map stands in.
+    if (!S.from.mine && !S.askedMe) {
+      S.askedMe = true;
+      void M.locate().then((ok) => {
+        if (!ok || !S.open) return;
+        S.from = M.here();
+        void loadForecast();
+        void loadNearby();
+        paint();
+      });
+    }
   }
   function shut() {
     S.open = false;
@@ -148,17 +243,27 @@
     if (k === 'kid+') S.kids[i] = Math.min(17, S.kids[i] + 1);
     if (k === 'kidx') S.kids.splice(i, 1);
     if (k === 'wx') S.pick = v;
+    if (k === 'more') S.more = true;
+    if (k === 'km') {
+      S.km = Number(v);
+      S.more = false;
+      void loadNearby();
+    }
+    if (k === 'day') {
+      S.date = v;
+      void loadForecast();
+    }
     if (k === 'want') S.want = S.want.includes(v) ? S.want.filter((x) => x !== v) : [...S.want, v];
     if (k === 'go') {
-      const p = T.PLACES.find((x) => x.id === v);
+      const p = S.places.find((x) => x.id === v);
       if (p) go(p);
       return;
     }
     if (k === 'me') {
       if (await M.locate()) {
         S.from = M.here();
-        asked = '';
         void loadForecast();
+        void loadNearby();
       }
     }
     if (S.open) paint();
