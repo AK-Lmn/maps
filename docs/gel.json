@@ -47,5 +47,50 @@
     "llm-surface": "report"
   },
   "status": "active",
-  "owner": "@odykyi"
+  "owner": "@odykyi",
+  "north_star": {
+    "metric": "seconds from asking for a family day out near Breda to the places that fit",
+    "baseline": "the public Overpass API asked for the same kinds of place within 25 km",
+    "target": {
+      "ratio": 10,
+      "better": "lower"
+    },
+    "result": "bench/north-star.json",
+    "evidence": "bench/README.md",
+    "measure": "node bench/north-star.mjs",
+    "max_age_days": 30
+  },
+  "brief": {
+    "what": {
+      "answer": "a free map with directions and day out ideas on open data",
+      "metric": "MCP tools the live server lists",
+      "target": 4
+    },
+    "who": {
+      "answer": "families planning a day out and agents that need directions",
+      "metric": "page views counted by the Worker",
+      "target": 100
+    },
+    "why": {
+      "answer": "a map and a day out plan without an account, a key or a bill",
+      "metric": "places for a day out within 25 km of Breda",
+      "target": 100
+    },
+    "how": {
+      "answer": "MapLibre, OpenFreeMap tiles, OSRM routes and prebuilt OpenStreetMap place tiles",
+      "metric": "tests defined",
+      "target": 150
+    },
+    "where": {
+      "answer": "live at maps.flisk.si and as an MCP server at /mcp",
+      "metric": "countries with a visit",
+      "target": 10
+    },
+    "when": {
+      "answer": "when you plan a trip or a day out",
+      "metric": "seconds to a day out answer",
+      "target": 1,
+      "better": "lower"
+    }
+  }
 }

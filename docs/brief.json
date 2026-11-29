@@ -1,0 +1,38 @@
+{
+  "what": {
+    "value": 4,
+    "unit": "MCP tools",
+    "source": "https://maps.flisk.si/mcp",
+    "measuredAt": "2026-11-29"
+  },
+  "who": {
+    "value": 20,
+    "unit": "page views counted by the Worker",
+    "source": "https://maps.flisk.si/api/visits",
+    "measuredAt": "2026-11-29"
+  },
+  "why": {
+    "value": 210,
+    "unit": "places for a day out within 25 km of Breda",
+    "source": "https://maps.flisk.si/api/dayout?near=Breda&kids=3,7",
+    "measuredAt": "2026-11-29"
+  },
+  "how": {
+    "value": 100,
+    "unit": "tests",
+    "source": "bench/brief.mjs",
+    "measuredAt": "2026-11-29"
+  },
+  "where": {
+    "value": 6,
+    "unit": "countries with a visit",
+    "source": "https://maps.flisk.si/api/visits",
+    "measuredAt": "2026-11-29"
+  },
+  "when": {
+    "value": 0.113,
+    "unit": "s to a day out answer",
+    "source": "bench/north-star.json",
+    "measuredAt": "2026-11-29"
+  }
+}

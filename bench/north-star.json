@@ -1,0 +1,18 @@
+{
+  "value": 0.113,
+  "baseline": 39.69,
+  "unit": "s",
+  "runs": 5,
+  "places": 209,
+  "overpassElements": 200,
+  "overpassTries": 1,
+  "measuredAt": "2026-11-29T20:45:11.544Z",
+  "run": "local",
+  "mineRuns": [
+    0.194,
+    0.076,
+    0.163,
+    0.113,
+    0.11
+  ]
+}
