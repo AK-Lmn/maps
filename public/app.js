@@ -22,6 +22,7 @@
     clock: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
     mail: svg('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>'),
     access: svg('<circle cx="12" cy="4" r="2"/><path d="M12 7v6h5l2 5M12 13l-4 1a5 5 0 1 0 6 5"/>'),
+    up: (deg, n = 22) => `<span class="arr" style="transform:rotate(${deg}deg)">${svg('<path d="M12 20V5M5 12l7-7 7 7"/>', n)}</span>`,
     cross: svg('<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>'),
   };
 
@@ -76,6 +77,8 @@
   const marker = new maplibregl.Marker({ color: '#ea4335' });
   const start = new maplibregl.Marker({ color: '#5f6368', scale: 0.7 });
   let current = null;
+  let inDir = false; // the directions panel owns the card; a late place lookup must not paint over it
+  let routeData = null; // the route on screen
   const panel = $('#panel');
   const fmt = (n) => n.toFixed(5);
   const placeLink = (p) => `${C.self}/?place=${fmt(p.lat)},${fmt(p.lon)}&name=${encodeURIComponent(p.name)}${p.address ? `&address=${encodeURIComponent(p.address)}` : ''}#map=${Math.max(15, Math.round(map.getZoom()))}/${fmt(p.lat)}/${fmt(p.lon)}`;
@@ -137,9 +140,9 @@
       if (p.town) qs.set('town', p.town);
       const r = await fetch(`${C.search}/api/details?${qs}`);
       const d = r.ok ? await r.json() : null;
-      if (current === p) renderPlace(p, d);
+      if (current === p && !inDir) renderPlace(p, d);
     } catch {
-      if (current === p) renderPlace(p, null);
+      if (current === p && !inDir) renderPlace(p, null);
     }
   }
 
@@ -147,7 +150,7 @@
   // or a copied URL opens it again. MapLibre rewrites only the hash and keeps this part.
   function keepInUrl(p) {
     const u = new URL(location.href);
-    for (const k of ['place', 'name', 'address', 'kind', 'osm', 'q']) u.searchParams.delete(k);
+    for (const k of ['place', 'name', 'address', 'kind', 'osm', 'q', 'from', 'fname', 'mode']) u.searchParams.delete(k);
     if (p) {
       u.searchParams.set('place', `${fmt(p.lat)},${fmt(p.lon)}`);
       if (p.name !== 'Dropped pin') u.searchParams.set('name', p.name);
@@ -158,19 +161,21 @@
     history.replaceState(history.state, '', u);
   }
 
+  const BROAD = /city|town|village|suburb|admin|state|country|county|region|municipality|province/i; // a whole area: show it, not one street
   async function select(p, { fly = false, lookup = false } = {}) {
     current = p;
     keepInUrl(p);
     pickingStart = false;
+    inDir = false;
     clearRoute();
     marker.setLngLat([p.lon, p.lat]).addTo(map);
-    if (fly) map.flyTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 15), essential: true, offset: window.innerWidth > 640 ? [210, 0] : [0, -window.innerHeight * 0.2] }); // keep the pin out from under the card
+    if (fly) map.flyTo({ center: [p.lon, p.lat], zoom: BROAD.test(p.kind) ? 12 : Math.max(map.getZoom(), 15), essential: true, offset: window.innerWidth > 640 ? [210, 0] : [0, -window.innerHeight * 0.2] }); // keep the pin out from under the card
     renderPlace(p);
     if (!lookup) return loadDetails(p);
     try {
       const r = await fetch(`${C.search}/api/reverse?lat=${fmt(p.lat)}&lon=${fmt(p.lon)}`);
       const j = await r.json();
-      if (current !== p) return;
+      if (current !== p || inDir) return;
       if (!j.place) return loadDetails(p);
       const near = clean({ ...j.place, lat: p.lat, lon: p.lon });
       const same = p.name === 'Dropped pin' || near.name.toLowerCase() === p.name.toLowerCase();
@@ -191,6 +196,7 @@
     current = null;
     keepInUrl(null);
     pickingStart = false;
+    inDir = false;
     panel.hidden = true;
     panel.innerHTML = '';
     marker.remove();
@@ -226,18 +232,35 @@
   let mode = 'car';
   let from = null; // { name, lon, lat }
   const ROUTE = 'route';
+  const stepDot = new maplibregl.Marker({ element: Object.assign(document.createElement('div'), { className: 'stepdot' }) });
   function clearRoute() {
     start.remove();
+    stepDot.remove();
+    routeData = null;
     if (map.getSource(ROUTE)) map.getSource(ROUTE).setData({ type: 'FeatureCollection', features: [] });
   }
   const km = (m) => (m >= 1000 ? `${(m / 1000).toFixed(m >= 10000 ? 0 : 1)} km` : `${Math.round(m / 10) * 10} m`);
-  const mins = (s) => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : `${Math.max(1, Math.round(s / 60))} min`);
+  const mins = (s) => (s >= 86400 ? `${Math.floor(s / 86400)} d ${Math.round((s % 86400) / 3600)} h` : s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : `${Math.max(1, Math.round(s / 60))} min`);
+  const eta = (s) => new Date(Date.now() + s * 1000).toLocaleString([], s >= 72000 ? { weekday: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' });
+  const icon = (s, n) => (s.type === 'arrive' ? I.pin : s.ferry ? svg('<path d="M3 17c2 2 4 2 6 0s4-2 6 0 4 2 6 0M5 13l1-6h12l1 6zM12 7V3"/>', n) : I.up(FliskNav.arrow(s), n));
+
+  // The route lives in the address bar next to the place (?from=lon,lat&fname=&mode=), so a reload or a copied link reopens it.
+  function routeInUrl() {
+    const u = new URL(location.href);
+    for (const k of ['from', 'fname', 'mode']) u.searchParams.delete(k);
+    if (from && routeData) {
+      u.searchParams.set('from', `${fmt(from.lon)},${fmt(from.lat)}`);
+      if (from.name) u.searchParams.set('fname', from.name);
+      u.searchParams.set('mode', mode);
+    }
+    history.replaceState(history.state, '', u);
+  }
 
   function renderDir(body) {
     const p = current;
     panel.innerHTML = `<div class="dir"><button class="back" data-a="back">${I.back}${esc(p.name)}</button>
 <div class="modes">${['car', 'bike', 'foot'].map((m) => `<button data-mode="${m}" class="${m === mode ? 'on' : ''}">${I[m]}${{ car: 'Drive', bike: 'Cycle', foot: 'Walk' }[m]}</button>`).join('')}</div>
-<div class="ends"><span class="dot"></span><form class="from" data-a="from"><input class="end" name="from" value="${esc(from ? from.name : '')}" placeholder="Type a start, or click the map" aria-label="Start" autocomplete="off" enterkeyhint="go"></form><button class="ib" data-a="me" title="Start from your location" aria-label="Start from your location">${svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>', 18)}</button><span class="dot to"></span><span class="end">${esc(p.name)}</span><span></span></div>${body || ''}</div>`;
+<div class="ends"><span class="dot"></span><form class="from" data-a="from"><input class="end" name="from" value="${esc(from ? from.name : '')}" placeholder="Type a start, or click the map" aria-label="Start" autocomplete="off" enterkeyhint="go"></form><button class="ib" data-a="me" title="Start from your location" aria-label="Start from your location">${svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>', 18)}</button><span class="dot to"></span><span class="end">${esc(p.name)}</span><button class="ib" data-a="swap" title="Swap start and destination" aria-label="Swap start and destination">${svg('<path d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4"/>', 18)}</button></div>${body || ''}</div>`;
     panel.hidden = false;
   }
 
@@ -274,27 +297,171 @@
     void typedStart(new FormData(e.target).get('from') || '');
   });
 
+  // The route between two points: the JSON from /api/route, or { error }.
+  async function getRoute(a, b) {
+    const r = await fetch(`/api/route?profile=${mode}&from=${fmt(a.lon)},${fmt(a.lat)}&to=${fmt(b.lon)},${fmt(b.lat)}`);
+    const j = await r.json();
+    return r.ok ? j : { error: j.error || 'No route found' };
+  }
+
+  function drawRoute(j) {
+    routeData = j;
+    map.getSource(ROUTE).setData({ type: 'Feature', geometry: j.geometry, properties: {} });
+  }
+
   async function directions() {
     if (!current) return;
+    inDir = true;
+    endNav();
     if (!from && me) from = { name: 'Your location', lon: me[0], lat: me[1] };
     renderDir(from ? '<div class="sum">Finding the best route…</div>' : '<div class="note" style="padding:8px 0">Type where you start and press Enter, tap the location button, or click the map.</div>');
     if (!from) return;
     start.setLngLat([from.lon, from.lat]).addTo(map);
     const dest = current;
     try {
-      const r = await fetch(`/api/route?profile=${mode}&from=${fmt(from.lon)},${fmt(from.lat)}&to=${fmt(dest.lon)},${fmt(dest.lat)}`);
-      const j = await r.json();
+      const j = await getRoute(from, dest);
       if (current !== dest) return;
-      if (!r.ok) return renderDir(`<div class="err">${esc(j.error || 'No route found')}</div>`);
-      map.getSource(ROUTE).setData({ type: 'Feature', geometry: j.geometry, properties: {} });
+      if (j.error) return renderDir(`<div class="err">${esc(j.error)}</div>`);
+      drawRoute(j);
+      routeInUrl();
       const b = new maplibregl.LngLatBounds();
       j.geometry.coordinates.forEach((c) => b.extend(c));
       map.fitBounds(b, { padding: { top: 60, bottom: 60, left: window.innerWidth > 640 ? 440 : 40, right: 60 }, maxZoom: 16 });
-      renderDir(`<div class="sum"><b>${mins(j.duration)}</b><small>${km(j.distance)}</small></div><ol class="steps">${j.steps.map((s) => `<li><span>${esc(s.text)}</span><small>${s.distance ? km(s.distance) : ''}</small></li>`).join('')}</ol>`);
+      const ferry = j.steps.some((s) => s.ferry);
+      renderDir(`<div class="sum"><div><b>${mins(j.duration)}</b><small>${km(j.distance)} · arrive ${eta(j.duration)}</small>${ferry ? '<small class="warn">includes a ferry</small>' : ''}</div>${navigator.geolocation ? `<button class="go" data-a="start">${I.up(0, 18)}Start</button>` : ''}</div><ol class="steps">${j.steps.map((s, i) => `<li data-i="${i}" tabindex="0" role="button"><span class="si">${icon(s, 20)}</span><span class="st">${esc(s.text)}</span><small>${s.distance ? km(s.distance) : ''}</small></li>`).join('')}</ol>${j.stepsCut ? `<div class="note">The last ${j.stepsCut} steps are not listed; the line shows the whole route.</div>` : ''}`);
     } catch {
       renderDir('<div class="err">Routing failed, try again</div>');
     }
   }
+
+  // Tap a step: show where that turn is.
+  function showStep(i) {
+    const s = routeData?.steps?.[i];
+    if (!s || !Number.isFinite(s.lon) || !Number.isFinite(s.lat)) return;
+    stepDot.setLngLat([s.lon, s.lat]).addTo(map);
+    map.flyTo({ center: [s.lon, s.lat], zoom: 17, essential: true, offset: window.innerWidth > 640 ? [210, 0] : [0, -window.innerHeight * 0.2] });
+    panel.querySelectorAll('li.on').forEach((x) => x.classList.remove('on'));
+    panel.querySelector(`li[data-i="${i}"]`)?.classList.add('on');
+  }
+
+  // ---- navigating: follow the position, name the next turn, say it aloud, re-route when you leave the line ----
+  const puck = new maplibregl.Marker({ element: Object.assign(document.createElement('div'), { className: 'puck' }) });
+  let nav = null; // { route, prep, watch, wake, spoken, off, last, muted, done, rerouting }
+  const bearing = (a, b) => {
+    const r = (d) => (d * Math.PI) / 180;
+    const y = Math.sin(r(b[0] - a[0])) * Math.cos(r(b[1]));
+    const x = Math.cos(r(a[1])) * Math.sin(r(b[1])) - Math.sin(r(a[1])) * Math.cos(r(b[1])) * Math.cos(r(b[0] - a[0]));
+    return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+  };
+  const say = (t) => {
+    if (!nav || nav.muted || !('speechSynthesis' in window)) return;
+    speechSynthesis.cancel();
+    speechSynthesis.speak(new SpeechSynthesisUtterance(t));
+  };
+  const nowDist = (m) => (m >= 1000 ? `${(m / 1000).toFixed(1)} kilometres` : `${Math.max(10, Math.round(m / 10) * 10)} metres`);
+
+  function startNav() {
+    if (!routeData || !navigator.geolocation || nav) return;
+    pickingStart = false;
+    nav = { route: routeData, prep: FliskNav.prepare(routeData), spoken: -1, off: 0, last: null, muted: false, done: false, rerouting: false, at: 0 };
+    $('#app').classList.add('navigating');
+    nav.watch = navigator.geolocation.watchPosition(onFix, () => toast('Waiting for your location…'), { enableHighAccuracy: true, maximumAge: 1000, timeout: 30000 });
+    navigator.wakeLock?.request('screen').then((w) => nav && (nav.wake = w)).catch(() => {});
+    paintNav();
+    if (me) onFix({ coords: { longitude: me[0], latitude: me[1], accuracy: 10, heading: null } });
+  }
+
+  function endNav() {
+    if (!nav) return;
+    navigator.geolocation.clearWatch(nav.watch);
+    nav.wake?.release?.().catch(() => {});
+    if ('speechSynthesis' in window) speechSynthesis.cancel();
+    nav = null;
+    puck.remove();
+    $('#app').classList.remove('navigating');
+    $('#nav')?.remove();
+    map.easeTo({ pitch: 0, bearing: 0, duration: 600 });
+  }
+
+  function paintNav() {
+    if (!nav) return;
+    let el = $('#nav');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'nav';
+      $('#app').appendChild(el);
+    }
+    const r = nav.route;
+    const up = FliskNav.upcoming(nav.prep, nav.at);
+    const s = r.steps[up.index];
+    const rem = FliskNav.remaining(r, nav.at);
+    el.innerHTML = nav.done
+      ? `<div class="top"><span class="big">${I.pin}</span><div><b>You have arrived</b><small>${esc(current?.name || '')}</small></div></div><div class="bot"><button class="end-nav" data-n="end">Done</button></div>`
+      : `<div class="top"><span class="big">${icon(s, 40)}</span><div><b>${up.index === r.steps.length - 1 ? 'Arrive in' : 'In'} ${km(up.distance)}</b><span class="what">${esc(s.text)}</span></div></div><div class="bot"><div><b>${mins(rem.duration)}</b><small>${km(rem.distance)} · arrive ${eta(rem.duration)}</small></div><button class="ib" data-n="mute" aria-label="${nav.muted ? 'Unmute voice' : 'Mute voice'}" title="${nav.muted ? 'Unmute voice' : 'Mute voice'}">${nav.muted ? svg('<path d="M11 5 6 9H2v6h4l5 4zM22 9l-6 6M16 9l6 6"/>') : svg('<path d="M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>')}</button><button class="end-nav" data-n="end">End</button></div>`;
+  }
+
+  async function reroute(pos) {
+    if (!nav || nav.rerouting || Date.now() - (nav.lastReroute || 0) < 8000) return;
+    nav.rerouting = true;
+    nav.lastReroute = Date.now();
+    toast('Rerouting…');
+    say('Rerouting');
+    try {
+      const j = await getRoute({ lon: pos[0], lat: pos[1] }, current);
+      if (!nav || j.error) return;
+      from = { name: 'Your location', lon: pos[0], lat: pos[1] };
+      drawRoute(j);
+      nav.route = j;
+      nav.prep = FliskNav.prepare(j);
+      nav.spoken = -1;
+      nav.off = 0;
+      nav.at = 0;
+      paintNav();
+    } catch {
+    } finally {
+      if (nav) nav.rerouting = false;
+    }
+  }
+
+  function onFix(p) {
+    if (!nav || nav.done) return;
+    const pos = [p.coords.longitude, p.coords.latitude];
+    me = pos;
+    const here = FliskNav.locate(nav.prep, pos);
+    const slack = Math.max(40, Math.min(p.coords.accuracy || 0, 150) + 30);
+    nav.off = here.off > slack ? nav.off + 1 : 0;
+    if (nav.off >= 2) return void reroute(pos);
+    if (nav.off === 0) nav.at = Math.max(nav.at, here.along); // progress only moves forward: a step back is GPS jitter
+    const up = FliskNav.upcoming(nav.prep, nav.at);
+    const rem = FliskNav.remaining(nav.route, nav.at);
+    if (rem.distance < 25) {
+      nav.done = true;
+      say('You have arrived');
+      navigator.geolocation.clearWatch(nav.watch);
+    } else if (nav.spoken !== up.index && (up.distance <= 250 || nav.spoken < 0)) {
+      nav.spoken = up.index;
+      say(`${up.distance > 30 ? `In ${nowDist(up.distance)}, ` : ''}${nav.route.steps[up.index].text}`);
+    }
+    let head = Number.isFinite(p.coords.heading) ? p.coords.heading : null;
+    if (head == null && nav.last && FliskNav.haversine(nav.last, pos) > 5) head = bearing(nav.last, pos);
+    if (!nav.last || FliskNav.haversine(nav.last, pos) > 5) nav.last = pos;
+    puck.setLngLat(pos).addTo(map);
+    map.easeTo({ center: pos, zoom: 17, pitch: 50, bearing: head ?? map.getBearing(), duration: 900, offset: [0, window.innerHeight * 0.18], essential: true });
+    paintNav();
+  }
+
+  document.addEventListener('click', (e) => {
+    const n = e.target.closest('#nav [data-n]')?.dataset.n;
+    if (n === 'end') {
+      endNav();
+      if (current && inDir) void directions();
+    }
+    if (n === 'mute' && nav) {
+      nav.muted = !nav.muted;
+      if (nav.muted && 'speechSynthesis' in window) speechSynthesis.cancel();
+      paintNav();
+    }
+  });
 
   map.on('load', () => {
     map.addSource(ROUTE, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
@@ -303,21 +470,44 @@
     openFromUrl();
   });
 
+  panel.addEventListener('keydown', (e) => {
+    const li = e.target.closest?.('li[data-i]');
+    if (li && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      showStep(+li.dataset.i);
+    }
+  });
   panel.addEventListener('click', async (e) => {
     const m = e.target.closest('[data-mode]');
     if (m) {
       mode = m.dataset.mode;
       return directions();
     }
+    const li = e.target.closest('li[data-i]');
+    if (li) return showStep(+li.dataset.i);
+    const d = e.target.closest('.desc');
+    if (d && !e.target.closest('a')) return d.classList.toggle('open');
     const a = e.target.closest('[data-a]')?.dataset.a;
     if (a === 'close') close();
     if (a === 'dir') {
       pickingStart = true;
       directions();
     }
+    if (a === 'start') startNav();
+    if (a === 'swap' && from && current) {
+      const was = current;
+      current = clean({ name: from.name, lat: from.lat, lon: from.lon });
+      from = { name: was.name, lon: was.lon, lat: was.lat };
+      marker.setLngLat([current.lon, current.lat]);
+      keepInUrl(current);
+      void directions();
+    }
     if (a === 'back') {
       pickingStart = false;
+      inDir = false;
+      endNav();
       clearRoute();
+      keepInUrl(current);
       renderPlace(current);
       loadDetails(current);
     }
@@ -367,8 +557,15 @@
     const lon = +m[2];
     if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return;
     const name = u.get('name');
+    const f = /^(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/.exec(u.get('from') || '');
+    const hasRoute = f && Math.abs(+f[1]) <= 180 && Math.abs(+f[2]) <= 90;
     // Fly when the link has no view, or when its view does not show the place (a reload during the fly-to).
     const inView = hadView && map.getBounds().contains([lon, lat]);
-    void select(clean({ name: name || 'Dropped pin', address: u.get('address') || '', kind: u.get('kind') || '', osm: u.get('osm') || '', lat, lon }), { fly: !inView, lookup: !name });
+    void select(clean({ name: name || 'Dropped pin', address: u.get('address') || '', kind: u.get('kind') || '', osm: u.get('osm') || '', lat, lon }), { fly: !inView && !hasRoute, lookup: !name });
+    if (hasRoute) {
+      from = { name: (u.get('fname') || 'Start').slice(0, 120), lon: +f[1], lat: +f[2] };
+      if (['car', 'bike', 'foot'].includes(u.get('mode'))) mode = u.get('mode');
+      void directions();
+    }
   }
 })();

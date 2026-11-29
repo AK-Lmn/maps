@@ -55,6 +55,7 @@ export function mapPage({ self, search, chat, q = '' }) {
 </div>
 <script>window.FLISK_MAPS=${jsonScript({ self, search, chat })}</script>
 <script src="${MAPLIBRE.js}" integrity="${MAPLIBRE.jsSri}" crossorigin="anonymous"></script>
+<script src="/nav.js"></script>
 <script src="/app.js"></script></body></html>`;
 }
 
@@ -69,39 +70,67 @@ export function lonLat(s) {
   return Math.abs(lon) <= 180 && Math.abs(lat) <= 90 ? [Math.round(lon * 1e5) / 1e5, Math.round(lat * 1e5) / 1e5] : null;
 }
 
-// One OSRM step -> a short sentence: "Turn left onto Slovenska cesta".
+const COMPASS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
+
+// One OSRM step -> a short sentence: "Turn left onto Slovenska cesta", "Take exit 12 onto A1 towards Maribor".
 export function stepText(s) {
   const m = s?.maneuver || {};
-  const name = s?.name ? ` onto ${s.name}` : '';
+  const road = s?.name || s?.ref || '';
+  const name = road ? ` onto ${s.name && s.ref ? `${s.name} (${s.ref})` : road}` : '';
+  const toward = s?.destinations ? ` towards ${String(s.destinations).split(',')[0].split(':').pop().trim()}` : '';
   const mod = m.modifier ? ` ${m.modifier}` : '';
+  if (s?.mode === 'ferry' && m.type !== 'arrive') return `Take the ferry${road ? ` ${road}` : ''}`;
   if (m.modifier === 'uturn' && m.type !== 'arrive' && m.type !== 'depart') return `Make a U-turn${name}`;
   switch (m.type) {
     case 'depart':
-      return `Head ${m.bearing_after != null ? ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'][Math.round(m.bearing_after / 45) % 8] : 'out'}${s?.name ? ` on ${s.name}` : ''}`;
+      return `Head ${m.bearing_after != null ? COMPASS[Math.round(m.bearing_after / 45) % 8] : 'out'}${road ? ` on ${road}` : ''}`;
     case 'arrive':
-      return 'Arrive at your destination';
+      return `Arrive at your destination${m.modifier === 'left' || m.modifier === 'right' ? `, it is on your ${m.modifier}` : ''}`;
     case 'roundabout':
     case 'rotary':
-      return `At the roundabout, take exit ${m.exit ?? ''}${name}`.replace(/\s+/g, ' ');
+    case 'roundabout turn':
+      return `${m.exit ? `At the roundabout, take exit ${m.exit}` : 'Enter the roundabout and take the exit'}${name}${toward}`;
+    case 'exit roundabout':
+    case 'exit rotary':
+      return `Leave the roundabout${name}`;
+    case 'on ramp':
+    case 'off ramp':
+      return `Take the ${m.modifier ? `${m.modifier} ` : ''}ramp${s?.exits ? ` to exit ${s.exits}` : ''}${name}${toward}`;
     case 'merge':
-      return `Merge${mod}${name}`;
+      return `Merge${mod}${name}${toward}`;
     case 'fork':
-      return `Keep${mod} at the fork${name}`;
+      return `Keep${mod} at the fork${name}${toward}`;
     case 'end of road':
       return `At the end of the road, turn${mod}${name}`;
     case 'continue':
     case 'new name':
-      return `Continue${mod === ' straight' ? '' : mod}${name}`;
+      return `Continue${mod === ' straight' ? '' : mod}${name}${toward}`;
     default:
-      return `${m.modifier === 'straight' ? 'Go straight' : `Turn${mod}`}${name}`;
+      return `${m.modifier === 'straight' ? 'Go straight' : `Turn${mod}`}${name}${toward}`;
   }
 }
 
+const MAX_STEPS = 2000;
+
+// The route a client needs to navigate: the line, and per step its sentence, length, kind of turn and where it is.
 export function shapeRoute(j) {
   const r = j?.routes?.[0];
   if (j?.code !== 'Ok' || !r) return null;
-  const steps = (r.legs || []).flatMap((l) => l.steps || []).map((s) => ({ text: stepText(s), distance: Math.round(s.distance || 0) })).filter((s) => s.text);
-  return { distance: Math.round(r.distance), duration: Math.round(r.duration), geometry: r.geometry, steps: steps.slice(0, 200) };
+  const steps = (r.legs || [])
+    .flatMap((l) => l.steps || [])
+    .filter((s) => s.maneuver?.type === 'arrive' || s.maneuver?.type === 'depart' || s.distance > 0) // OSRM's zero-length "turns" are noise
+    .map((s) => ({
+      text: stepText(s),
+      distance: Math.round(s.distance || 0),
+      type: s.maneuver?.type || 'turn',
+      mod: s.maneuver?.modifier || '',
+      lon: s.maneuver?.location?.[0],
+      lat: s.maneuver?.location?.[1],
+      ...(s.maneuver?.exit ? { exit: s.maneuver.exit } : {}),
+      ...(s.mode === 'ferry' ? { ferry: true } : {}),
+    }))
+    .filter((s) => s.text);
+  return { distance: Math.round(r.distance), duration: Math.round(r.duration), geometry: r.geometry, steps: steps.slice(0, MAX_STEPS), ...(steps.length > MAX_STEPS ? { stepsCut: steps.length - MAX_STEPS } : {}) };
 }
 
 const json = (data, status = 200, cache = 0) =>
@@ -113,7 +142,7 @@ async function route(url, { fetch = globalThis.fetch, cache = globalThis.caches?
   const b = lonLat(url.searchParams.get('to'));
   if (!a || !b) return json({ error: 'add ?from=lon,lat&to=lon,lat' }, 400);
   const upstream = `https://routing.openstreetmap.de/${PROFILES[profile]}/route/v1/driving/${a.join(',')};${b.join(',')}?overview=full&geometries=geojson&steps=true`;
-  const key = new Request(`https://maps.flisk.si/cache/route/v1/${profile}/${a.join(',')};${b.join(',')}`);
+  const key = new Request(`https://maps.flisk.si/cache/route/v2/${profile}/${a.join(',')};${b.join(',')}`);
   try {
     const hit = await cache?.match(key);
     if (hit) return json(await hit.json(), 200, 3600);
