@@ -75,7 +75,23 @@
       .sort((a, b) => a.along - b.along);
   }
 
-  const api = { haversine, prepare, locate, upcoming, arrow, remaining, onRoute };
+  // Places where the map data cannot say which roads are open or safe. [name, west, south, east, north]
+  const WAR = [
+    ['Ukraine', 22.0, 44.3, 40.3, 52.4],
+    ['Gaza', 34.2, 31.2, 34.6, 31.6],
+  ];
+
+  // The war zone a route starts in, ends in or crosses, or null.
+  function warZone(route) {
+    const c = route.geometry.coordinates;
+    for (const [name, w, s, e, n] of WAR) {
+      const step = Math.max(1, Math.floor(c.length / 400)); // looking at a few hundred points is enough
+      for (let i = 0; i < c.length; i += step) if (c[i][0] >= w && c[i][0] <= e && c[i][1] >= s && c[i][1] <= n) return name;
+    }
+    return null;
+  }
+
+  const api = { warZone, haversine, prepare, locate, upcoming, arrow, remaining, onRoute };
   root.FliskNav = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

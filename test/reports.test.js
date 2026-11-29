@@ -75,3 +75,14 @@ test('alternatives are shaped like the main route', () => {
   expect(shapeRoute(j, 1).distance).toBe(120);
   expect(shapeRoute(j, 5)).toBeNull();
 });
+
+describe('war zones', () => {
+  const at = (lon, lat) => ({ geometry: { coordinates: [[lon, lat], [lon + 0.1, lat]] } });
+  test('a route in Ukraine gets the warning, one in Slovenia does not', () => {
+    expect(nav.warZone(at(30.52, 50.45))).toBe('Ukraine');
+    expect(nav.warZone(at(14.5, 46.05))).toBeNull();
+  });
+  test('a route from Poland into Ukraine is caught at its far end', () => {
+    expect(nav.warZone({ geometry: { coordinates: [[21.0, 52.2], [24.0, 49.8]] } })).toBe('Ukraine');
+  });
+});

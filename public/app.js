@@ -371,11 +371,13 @@
     const hits = FliskNav.onRoute(j, reports);
     const clear = routes.findIndex((x) => !FliskNav.onRoute(x, reports).length);
     const warn = hits.length
-      ? `<div class="alert"><b>${hits.map((h) => `${KIND[h.kind]} ${ago(h.at)}${h.n > 1 ? ` (seen by ${h.n})` : ''}`).join(' · ')}</b> on this route.${clear >= 0 ? ` <button class="lnk" data-alt="${clear}">Try another way</button>` : ' No other way avoids it.'}</div>`
+      ? `<div class="alert"><b>Unverified: ${hits.map((h) => `${KIND[h.kind]} ${ago(h.at)}${h.n > 1 ? ` (seen by ${h.n})` : ''}`).join(' · ')}</b> on this route.${clear >= 0 ? ` <button class="lnk" data-alt="${clear}">Try another way</button>` : ' No other way avoids it.'}</div>`
       : '';
     const chips = routes.length > 1 ? `<div class="alts">${routes.map((x, i) => `<button data-alt="${i}" class="${i === k ? 'on' : ''}"><b>${mins(x.duration)}</b><small>${km(x.distance)}${FliskNav.onRoute(x, reports).length ? ' · ⚠' : ''}</small></button>`).join('')}</div>` : '';
     const ferry = j.steps.some((s) => s.ferry);
-    renderDir(`${chips}${warn}<div class="sum"><div><b>${mins(j.duration)}</b><small>${km(j.distance)} · arrive ${eta(j.duration)}</small>${ferry ? '<small class="warn">includes a ferry</small>' : ''}</div>${navigator.geolocation ? `<button class="go" data-a="start">${I.up(0, 18)}Start</button>` : ''}</div><ol class="steps">${j.steps.map((s, i) => `<li data-i="${i}" tabindex="0" role="button"><span class="si">${icon(s, 20)}</span><span class="st">${esc(s.text)}</span><small>${s.distance ? km(s.distance) : ''}</small></li>`).join('')}</ol>${j.stepsCut ? `<div class="note">The last ${j.stepsCut} steps are not listed; the line shows the whole route.</div>` : ''}<div class="note">Reports come from people using this map. Nobody knows about a closure until someone reports it.</div>`);
+    const war = FliskNav.warZone(j);
+    const danger = war ? `<div class="alert war"><b>Do not rely on this route in ${esc(war)}.</b> The map does not know which roads are destroyed, mined, closed or under fire, or where the checkpoints are. Use official local information.</div>` : '';
+    renderDir(`${danger}${chips}${warn}<div class="sum"><div><b>${mins(j.duration)}</b><small>${km(j.distance)} · arrive ${eta(j.duration)}</small>${ferry ? '<small class="warn">includes a ferry</small>' : ''}</div>${navigator.geolocation ? `<button class="go" data-a="start">${I.up(0, 18)}Start</button>` : ''}</div><ol class="steps">${j.steps.map((s, i) => `<li data-i="${i}" tabindex="0" role="button"><span class="si">${icon(s, 20)}</span><span class="st">${esc(s.text)}</span><small>${s.distance ? km(s.distance) : ''}</small></li>`).join('')}</ol>${j.stepsCut ? `<div class="note">The last ${j.stepsCut} steps are not listed; the line shows the whole route.</div>` : ''}<div class="note">Reports come from people using this map and nobody checks them: treat them as hints. A road with no report may still be closed.</div>`);
   }
 
   // "Report a problem here": the four kinds, then POST to /api/reports.
