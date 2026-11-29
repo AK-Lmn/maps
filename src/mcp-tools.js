@@ -173,6 +173,7 @@ const tools = [
         kids: { type: 'array', items: { type: 'integer', minimum: 0, maximum: 17 }, description: 'Each child\'s age, for example [3, 7].' },
         km: { type: 'integer', enum: trips.RADII, default: 25, description: 'How far to look, in km.' },
         want: { type: 'array', items: { type: 'string', enum: trips.INTERESTS.map((i) => i[0]) }, description: 'What they feel like (any of these). Leave out for everything.' },
+        indoor: { type: 'boolean', default: false, description: 'true when they want to stay indoors: outdoor places are left out, and places the map does not say are indoor come after the indoor ones.' },
         weather: { type: 'string', enum: ['sun', 'cloud', 'rain'], description: 'Leave out to use the forecast (about two weeks ahead).' },
         limit: { type: 'integer', minimum: 1, maximum: 30, default: 10, description: 'How many places to return.' },
       },

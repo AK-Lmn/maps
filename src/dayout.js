@@ -4,6 +4,8 @@
 import '../public/trips.js';
 
 const T = globalThis.FliskTrips;
+// Asked for indoor, every outdoor place is out: that is the point, not news worth listing.
+const OUTDOOR_WHY = 'Outdoors, and you asked for indoor';
 const WEATHERS = ['sun', 'cloud', 'rain'];
 const fmt = (n) => String(Math.round(n * 1e5) / 1e5);
 
@@ -24,9 +26,10 @@ export function dayOutOptions(a, today = new Date().toISOString().slice(0, 10)) 
   if (badWant) return { error: `"${badWant}" is not an interest; use any of: ${ids.join(', ')}` };
   const weather = a.weather ? String(a.weather).toLowerCase() : '';
   if (weather && !WEATHERS.includes(weather)) return { error: 'weather is sun, cloud or rain (leave it out to use the forecast)' };
+  const indoor = a.indoor === true || ['1', 'true', 'yes'].includes(String(a.indoor ?? '').toLowerCase());
   const limit = a.limit === undefined || a.limit === '' ? 10 : Number(a.limit);
   if (!Number.isInteger(limit) || limit < 1 || limit > 30) return { error: 'limit is 1 to 30' };
-  return { date, adults, kids, km, want, weather, limit };
+  return { date, adults, kids, km, want, weather, indoor, limit };
 }
 
 // The built places within km of a point, or null when no built tiles cover it.
@@ -61,7 +64,7 @@ const placeUrl = (self, p) => `${self}/?place=${fmt(p.lat)},${fmt(p.lon)}&name=$
 export async function dayOut(from, opts, deps) {
   const [mapPlaces, forecast] = await Promise.all([placesNear(from.lat, from.lon, opts.km, deps), opts.weather ? null : deps.forecast(from.lat, from.lon, opts.date)]);
   const weather = opts.weather || forecast?.weather || 'unknown';
-  const r = T.recommend({ from, km: opts.km, date: opts.date, adults: opts.adults, kids: opts.kids, weather, want: opts.want }, T.merge(mapPlaces || []));
+  const r = T.recommend({ from, km: opts.km, date: opts.date, adults: opts.adults, kids: opts.kids, weather, want: opts.want, indoor: opts.indoor }, T.merge(mapPlaces || []));
   const shape = (p) => ({
     name: p.name,
     kind: p.kind,
@@ -79,7 +82,7 @@ export async function dayOut(from, opts, deps) {
     map_url: placeUrl(deps.self, p),
   });
   // Left out: only what was asked for (a pool closed for winter is no news to someone who wants a playground).
-  const left = r.hidden.filter((p) => p.why !== 'Not what you picked' && (!opts.want.length || p.tags.some((t) => opts.want.includes(t))));
+  const left = r.hidden.filter((p) => p.why !== 'Not what you picked' && p.why !== OUTDOOR_WHY && (!opts.want.length || p.tags.some((t) => opts.want.includes(t))));
   return {
     near: { name: from.name, lat: from.lat, lon: from.lon },
     date: opts.date,
@@ -87,6 +90,7 @@ export async function dayOut(from, opts, deps) {
     group: { adults: opts.adults, kids: opts.kids },
     km: opts.km,
     want: opts.want,
+    indoor: opts.indoor,
     coverage: mapPlaces ? 'built' : 'hand-checked only', // the nightly run has not reached this region yet
     count: r.fits.length,
     places: r.fits.slice(0, opts.limit).map(shape),
