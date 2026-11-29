@@ -37,7 +37,8 @@ export const csp = (search) =>
     'child-src blob:',
     // Place photos come from the place's own website (any host), Wikimedia and Commons: images only, scripts stay locked.
     "img-src 'self' data: blob: https:",
-    `connect-src 'self' ${search} https://tiles.openfreemap.org https://server.arcgisonline.com https://analytics.flisk.si https://flisk.sh`,
+    // unpkg: DevTools fetches maplibre-gl.js.map from there; without it the console shows a CSP error.
+    `connect-src 'self' ${search} https://unpkg.com https://tiles.openfreemap.org https://server.arcgisonline.com https://analytics.flisk.si https://flisk.sh`,
     `frame-src ${search}`,
     "frame-ancestors 'none'",
     "form-action 'none'",
