@@ -124,7 +124,7 @@ describe('real places from the map', () => {
 
 test('the page may ask Overpass, and nothing else new', () => {
   const { csp } = require('../src/index.js');
-  expect(csp('https://s')).toContain("connect-src 'self' https://s https://overpass-api.de https://overpass.private.coffee https://maps.mail.ru https://tiles.openfreemap.org");
+  expect(csp('https://s')).toContain("connect-src 'self' https://s https://unpkg.com https://overpass-api.de https://overpass.private.coffee https://maps.mail.ru https://tiles.openfreemap.org");
 });
 
 describe('place tiles', () => {
