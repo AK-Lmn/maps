@@ -2,6 +2,7 @@
 // The product (tools, prompts, instructions) lives in src/mcp-tools.js; `ctx` carries what the tools need
 // (fetch, cache, origins and the route helpers from src/index.js), so tests can inject a fake network.
 const PROTOCOL = '2025-03-26';
+export const SERVER_VERSION = '1.0.0';
 const CORS = { 'access-control-allow-origin': '*' };
 const rpc = (id, result) => ({ jsonrpc: '2.0', id, result });
 const fail = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
@@ -22,7 +23,7 @@ export async function handleMcp(request, product, ctx = {}) {
   const { id, method, params } = msg;
   if (id === undefined || id === null) return new Response(null, { status: 202, headers: CORS }); // a notification: no reply
   if (method === 'initialize')
-    return json(rpc(id, { protocolVersion: PROTOCOL, capabilities: { tools: {}, prompts: {} }, serverInfo: { name: product.serverName, version: '1.0.0' }, instructions: product.instructions }));
+    return json(rpc(id, { protocolVersion: PROTOCOL, capabilities: { tools: {}, prompts: {} }, serverInfo: { name: product.serverName, version: SERVER_VERSION }, instructions: product.instructions }));
   if (method === 'ping') return json(rpc(id, {}));
   if (method === 'tools/list') return json(rpc(id, { tools: product.tools.map(({ run, ...t }) => t) }));
   if (method === 'prompts/list') return json(rpc(id, { prompts: product.prompts.map(({ build, ...p }) => p) }));

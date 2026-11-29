@@ -2,6 +2,7 @@
 //   GET /            the map. ?q= searches on load, ?place=lat,lon&name=&address= opens a place, #map=zoom/lat/lon is the view.
 //   GET /api/route   ?profile=car|bike|foot&from=lon,lat&to=lon,lat  ->  { distance, duration, geometry, steps }
 //   GET /api/weather ?lat=&lon=&date=YYYY-MM-DD  ->  { weather: sun|cloud|rain|unknown, rain, tmax }, from Open-Meteo, cached
+//   GET /.well-known/mcp-server-card.json  the MCP Server Card for /mcp (src/server-card.js), also at /.well-known/mcp/server-card.json.
 //   POST /mcp        a read-only MCP server (JSON-RPC 2.0): get_directions, find_place, map_link, plan_day_out. Inputs there are lat,lon.
 //   GET  /api/dayout day out ideas near a place for a group on a date (src/dayout.js).
 //   GET /icon-512.png  the 512x512 icon (a static file in public/, made by scripts/make-icon.js).
@@ -11,6 +12,7 @@
 
 import { handleMcp } from './mcp.js';
 import { product, resolvePoint } from './mcp-tools.js';
+import { SERVER_CARD_PATHS, serverCardJson } from './server-card.js';
 import { dayOut, dayOutOptions } from './dayout.js';
 import { bookFor, parseReport, Reports, KINDS } from './reports.js';
 
@@ -325,6 +327,9 @@ export async function handle(request, env = {}, deps = {}) {
     return { fetch: deps.fetch || globalThis.fetch, searchFetch, cache: deps.cache === undefined ? globalThis.caches?.default : deps.cache, origins: o, route, lonLat, shapeRoute, dayOut: dayOutDeps(env, deps, o.self) };
   };
   if (url.pathname === '/mcp') return handleMcp(request, product, mcpCtx());
+  // The MCP Server Card, so an agent can find /mcp from /.well-known without being told.
+  if ((request.method === 'GET' || request.method === 'HEAD') && SERVER_CARD_PATHS.includes(url.pathname))
+    return new Response(request.method === 'HEAD' ? null : serverCardJson(origins(env).self), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=3600', 'access-control-allow-origin': '*', 'x-content-type-options': 'nosniff' } });
   if (url.pathname === '/api/reports') return reports(request, url, env, deps, origins(env).self);
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } });
   const o = origins(env);
