@@ -2,14 +2,16 @@
 //   GET /            the map. ?q= searches on load, ?place=lat,lon&name=&address= opens a place, #map=zoom/lat/lon is the view.
 //   GET /api/route   ?profile=car|bike|foot&from=lon,lat&to=lon,lat  ->  { distance, duration, geometry, steps }
 //   GET /api/weather ?lat=&lon=&date=YYYY-MM-DD  ->  { weather: sun|cloud|rain|unknown, rain, tmax }, from Open-Meteo, cached
-//   POST /mcp        a read-only MCP server (JSON-RPC 2.0): get_directions, find_place, map_link. Inputs there are lat,lon.
+//   POST /mcp        a read-only MCP server (JSON-RPC 2.0): get_directions, find_place, map_link, plan_day_out. Inputs there are lat,lon.
+//   GET  /api/dayout day out ideas near a place for a group on a date (src/dayout.js).
 //   GET /icon-512.png  the 512x512 icon (a static file in public/, made by scripts/make-icon.js).
 // Static files (public/app.js, public/app.css) are served by the assets binding before this Worker runs.
 // The search box is search.flisk.si/embed in a frame; places and "what is here" come from search.flisk.si's API.
 // Map tiles: OpenFreeMap (free, no key). Satellite: Esri World Imagery. Routes: FOSSGIS OSRM (routing.openstreetmap.de).
 
 import { handleMcp } from './mcp.js';
-import { product } from './mcp-tools.js';
+import { product, resolvePoint } from './mcp-tools.js';
+import { dayOut, dayOutOptions } from './dayout.js';
 import { bookFor, parseReport, Reports, KINDS } from './reports.js';
 
 export { Reports };
@@ -284,14 +286,45 @@ async function reports(request, url, env, deps, self) {
   }
 }
 
+// What the day-out rules need on the server (src/dayout.js): place files (the Netherlands from the static assets,
+// the world from the places branch) and the forecast.
+function dayOutDeps(env, deps, self) {
+  const net = { fetch: deps.fetch || globalThis.fetch, cache: deps.cache === undefined ? globalThis.caches?.default : deps.cache };
+  const read = async (r) => (r?.ok ? r.json().catch(() => null) : null);
+  return {
+    self,
+    json: async (path) => {
+      try {
+        if (path.startsWith('/places/w/')) return await read(await worldPlaces(new URL(`https://maps.flisk.si${path}`), net));
+        if (deps.assets) return await read(await deps.assets(path));
+        return env.ASSETS ? await read(await env.ASSETS.fetch(new Request(`https://maps.flisk.si${path}`))) : null;
+      } catch {
+        return null;
+      }
+    },
+    forecast: async (lat, lon, date) => read(await weather(new URL(`https://maps.flisk.si/api/weather?lat=${lat}&lon=${lon}&date=${date}`), net)),
+  };
+}
+
+// GET /api/dayout?near=<place or lat,lon>&date=&adults=&kids=3,7&km=&want=swimming,rides&weather=&limit=
+async function dayOutApi(url, ctx, deps) {
+  const q = Object.fromEntries(url.searchParams);
+  const opts = dayOutOptions(q);
+  if (opts.error) return json({ error: opts.error }, 400);
+  const from = await resolvePoint(ctx, 'near', q.near);
+  if (from.error) return json({ error: from.error }, 400);
+  return json(await dayOut(from, opts, deps), 200, 600);
+}
+
 export async function handle(request, env = {}, deps = {}) {
   const url = new URL(request.url);
-  if (url.pathname === '/mcp') {
+  // search.flisk.si is a Worker on the same zone: a public fetch to it fails from here, so use the service binding when there is one.
+  const searchFetch = deps.searchFetch || (env.SEARCH?.fetch ? (u, init) => env.SEARCH.fetch(u, init) : undefined);
+  const mcpCtx = () => {
     const o = origins(env);
-    // search.flisk.si is a Worker on the same zone: a public fetch to it fails from here, so use the service binding when there is one.
-    const searchFetch = env.SEARCH?.fetch ? (u, init) => env.SEARCH.fetch(u, init) : undefined;
-    return handleMcp(request, product, { fetch: deps.fetch || globalThis.fetch, searchFetch, cache: deps.cache === undefined ? globalThis.caches?.default : deps.cache, origins: o, route, lonLat, shapeRoute });
-  }
+    return { fetch: deps.fetch || globalThis.fetch, searchFetch, cache: deps.cache === undefined ? globalThis.caches?.default : deps.cache, origins: o, route, lonLat, shapeRoute, dayOut: dayOutDeps(env, deps, o.self) };
+  };
+  if (url.pathname === '/mcp') return handleMcp(request, product, mcpCtx());
   if (url.pathname === '/api/reports') return reports(request, url, env, deps, origins(env).self);
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } });
   const o = origins(env);
@@ -312,6 +345,10 @@ export async function handle(request, env = {}, deps = {}) {
   if (url.pathname === '/api/route') return route(url, deps);
   if (url.pathname === '/api/weather') return weather(url, deps);
   if (url.pathname === '/api/icon') return icon(url, deps);
+  if (url.pathname === '/api/dayout') {
+    const ctx = mcpCtx();
+    return dayOutApi(url, ctx, ctx.dayOut);
+  }
   if (url.pathname === '/api/visits') {
     const visits = deps.visits || visitsFor(env);
     try {

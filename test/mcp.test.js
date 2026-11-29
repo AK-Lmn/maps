@@ -42,9 +42,9 @@ describe('protocol', () => {
     expect(j.result.serverInfo.name).toBe('flisk-maps');
   });
   test('ping', async () => expect((await rpc('ping')).result).toEqual({}));
-  test('tools/list has 3 read-only tools with titles and described properties', async () => {
+  test('tools/list has 4 read-only tools with titles and described properties', async () => {
     const { tools } = (await rpc('tools/list')).result;
-    expect(tools.map((t) => t.name).sort()).toEqual(['find_place', 'get_directions', 'map_link']);
+    expect(tools.map((t) => t.name).sort()).toEqual(['find_place', 'get_directions', 'map_link', 'plan_day_out']);
     for (const t of tools) {
       expect(t.title).toBeTruthy();
       expect(t.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true });

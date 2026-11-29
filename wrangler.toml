@@ -9,6 +9,7 @@ routes = [{ pattern = "maps.flisk.si", custom_domain = true }]
 # public/app.js and public/app.css; everything else (/, /api/route) runs the Worker.
 [assets]
 directory = "./public"
+binding = "ASSETS" # read by /api/dayout and the plan_day_out tool for the built Netherlands place files
 
 [vars]
 PUBLIC_ORIGIN = "https://maps.flisk.si"

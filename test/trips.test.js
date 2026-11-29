@@ -291,3 +291,40 @@ describe('visits pick the next regions', async () => {
     expect((await (await handle(new Request('https://maps.flisk.si/api/visits'), {}, { visits })).json()).visits.NL.n).toBe(1);
   });
 });
+
+describe('day out over HTTP and MCP', () => {
+  const { readFileSync, existsSync } = require('node:fs');
+  // The Netherlands tiles from disk, nothing built in the world yet, rain forecast.
+  const deps = {
+    cache: null,
+    assets: async (path) => {
+      const f = new URL(`../public${path}`, import.meta.url);
+      return existsSync(f) ? new Response(readFileSync(f)) : new Response('no', { status: 404 });
+    },
+    fetch: async (u) => (String(u).includes('open-meteo') ? Response.json({ daily: { weather_code: [61], precipitation_probability_max: [90], temperature_2m_max: [6] } }) : new Response('no', { status: 404 })),
+  };
+  const get = (q) => handle(new Request(`https://maps.flisk.si/api/dayout?${q}`), { PUBLIC_ORIGIN: 'https://maps.flisk.si' }, deps);
+  test('rain near Breda with a 3 and a 7 year old: indoor first, real map places, why some are left out', async () => {
+    const d = await (await get('near=51.589,4.776&date=2026-12-05&kids=3,7&km=25')).json();
+    expect(d.weather).toMatchObject({ weather: 'rain', rain: 90 });
+    expect(d.coverage).toBe('built');
+    expect(d.count).toBeGreaterThan(20);
+    expect(d.places[0].setting).toBe('indoor');
+    expect(d.places[0].map_url).toStartWith('https://maps.flisk.si/?place=');
+    expect(d.left_out.some((p) => /rain|Outdoor pool/.test(p.why))).toBe(true);
+  });
+  test('want swimming in December leaves De Bosselaar out, and bad input is a 400 that says why', async () => {
+    const d = await (await get('near=51.6,4.6&date=2026-12-05&want=swimming&km=10')).json();
+    expect(d.places.every((p) => p.facts.length && p.kind.match(/pool|Water park|Swimming/i))).toBe(true);
+    expect(d.left_out.find((p) => p.name === 'Buitenbad De Bosselaar')?.why).toBe('Outdoor pool, open May to Aug');
+    expect((await (await get('near=51.6,4.6&km=7')).json()).error).toContain('km must be one of');
+    expect((await get('near=51.6,4.6&want=golf')).status).toBe(400);
+  });
+  test('the plan_day_out tool answers in words and data', async () => {
+    const body = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'plan_day_out', arguments: { near: '51.589,4.776', date: '2026-12-05', kids: [3, 7], want: ['playground'] } } };
+    const r = await (await handle(new Request('https://maps.flisk.si/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }), { PUBLIC_ORIGIN: 'https://maps.flisk.si' }, deps)).json();
+    expect(r.result.isError).toBeUndefined();
+    expect(r.result.content[0].text).toStartWith('Day out near 51.589, 4.776 on Sat 5 Dec (rain, 90% chance of rain, up to 6°C) for 2 adults and children aged 3, 7, within 25 km');
+    expect(r.result.structuredContent.places.length).toBeGreaterThan(0);
+  });
+});

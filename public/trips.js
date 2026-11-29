@@ -454,5 +454,5 @@
 
   const api = { PLACES, known, merge, cellOf, cellsAround, inBox, boxNear, OVERPASS, RADII, overpassQuery, shapeElement, shapeAll, INTERESTS, km, inSeason, hoursOn, recommend, badges, day };
   if (typeof module === 'object' && module.exports) module.exports = api;
-  else root.FliskTrips = api;
+  if (root) root.FliskTrips = api; // the page, and the Worker (src/dayout.js imports this file for its side effect)
 })(typeof self !== 'undefined' ? self : this);

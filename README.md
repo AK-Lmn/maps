@@ -17,6 +17,7 @@ A read-only MCP server (no sign-in, nothing stored) at `https://maps.flisk.si/mc
 - `get_directions`: distance, duration and turn-by-turn steps between two places by car, bike or on foot. `from` and `to` are place names or `lat,lon` coordinates (latitude first).
 - `find_place`: search places by name or address, each with a maps.flisk.si link.
 - `map_link`: a maps.flisk.si link that opens a given `lat`, `lon`.
+- `plan_day_out`: day out ideas near a place for a group on a date: the places that fit (forecast, children's ages, opening days, season) and what was left out and why. The same answer as JSON: `GET /api/dayout?near=Breda&date=2026-12-05&kids=3,7&want=swimming`.
 
 ```bash
 claude mcp add --transport http flisk-maps https://maps.flisk.si/mcp
