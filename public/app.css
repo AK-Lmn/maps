@@ -106,3 +106,20 @@ details.hours ul{list-style:none;margin:6px 0 0 36px;padding:0;color:#3c4043;fon
 #nav .bot b{font-size:20px;font-weight:500;color:#188038}
 #nav .bot small{margin-left:8px;color:#70757a}
 .end-nav{padding:10px 18px;border:0;border-radius:20px;background:#d93025;color:#fff;font:500 14px Geist,system-ui,sans-serif;cursor:pointer}
+
+/* reports, alternatives */
+.rep{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:#d93025;color:#fff;font:700 15px/1 Geist,system-ui,sans-serif;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.45)}
+.rep.works{background:#f29900}.rep.accident{background:#7b1fa2}.rep.blocked{background:#e8710a}
+.alert{margin:0 0 10px;padding:10px 12px;border-radius:10px;background:#fce8e6;color:#a50e0e;font-size:13px}
+.lnk{border:0;background:none;color:#1a73e8;font:500 13px Geist,system-ui,sans-serif;cursor:pointer;padding:0;text-decoration:underline}
+.alts{display:flex;gap:6px;margin-bottom:10px}
+.alts button{flex:1;display:flex;flex-direction:column;align-items:flex-start;padding:6px 10px;border-radius:10px;border:1px solid #dadce0;background:#fff;cursor:pointer;font:inherit;color:#3c4043}
+.alts button.on{background:#e8f0fe;border-color:#1a73e8}
+.alts small{color:#70757a}
+.rh{font-size:18px;font-weight:500;margin:4px 0 12px}
+.kinds{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.kinds button{padding:12px;border-radius:10px;border:1px solid #dadce0;background:#fff;cursor:pointer;font:500 14px Geist,system-ui,sans-serif}
+.kinds button:hover{background:#fce8e6;border-color:#d93025}
+#nav .navwarn{display:block;margin-top:6px;padding:4px 8px;border-radius:6px;background:#fff;color:#a50e0e;font-size:14px;font-weight:600}
+#nav .bot.rep{flex-wrap:wrap;gap:6px}
+#nav .bot.rep button:not(.ib){padding:8px 12px;border-radius:16px;border:1px solid #dadce0;background:#fff;cursor:pointer;font:500 13px Geist,system-ui,sans-serif}

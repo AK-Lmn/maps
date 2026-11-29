@@ -79,6 +79,9 @@
   let current = null;
   let inDir = false; // the directions panel owns the card; a late place lookup must not paint over it
   let routeData = null; // the route on screen
+  let routes = []; // that route and its alternatives
+  let reports = []; // live road reports from users
+  const KIND = { closed: 'Road closed', blocked: 'Blocked', works: 'Road works', accident: 'Accident' };
   const panel = $('#panel');
   const fmt = (n) => n.toFixed(5);
   const placeLink = (p) => `${C.self}/?place=${fmt(p.lat)},${fmt(p.lon)}&name=${encodeURIComponent(p.name)}${p.address ? `&address=${encodeURIComponent(p.address)}` : ''}#map=${Math.max(15, Math.round(map.getZoom()))}/${fmt(p.lat)}/${fmt(p.lon)}`;
@@ -108,6 +111,7 @@
       web ? `<a class="act" target="_blank" rel="noopener" href="${esc(web)}"><span>${I.web}</span>Website</a>` : '',
       d?.phone ? `<a class="act" href="tel:${esc(d.phone.replace(/[^\d+]/g, ''))}"><span>${I.phone}</span>Call</a>` : '',
       `<button class="act" data-a="share"><span>${I.share}</span>Share</button>`,
+      `<button class="act" data-a="report"><span>${svg('<path d="M12 3 2 21h20zM12 10v5M12 18v.5"/>')}</span>Report</button>`,
       `<a class="act" target="_blank" rel="noopener" href="${esc(`${C.search}/?q=${encodeURIComponent(what)}`)}"><span>${I.search}</span>Search</a>`,
       `<a class="act adv" target="_blank" rel="noopener" href="${esc(chatLink(`Tell me about ${what}`))}" title="Advanced search with chat.flisk.si"><span>${I.sparkle}</span>Ask</a>`,
     ].join('');
@@ -233,10 +237,14 @@
   let from = null; // { name, lon, lat }
   const ROUTE = 'route';
   const stepDot = new maplibregl.Marker({ element: Object.assign(document.createElement('div'), { className: 'stepdot' }) });
+  let repMarks = [];
   function clearRoute() {
     start.remove();
     stepDot.remove();
     routeData = null;
+    routes = [];
+    repMarks.forEach((m) => m.remove());
+    repMarks = [];
     if (map.getSource(ROUTE)) map.getSource(ROUTE).setData({ type: 'FeatureCollection', features: [] });
   }
   const km = (m) => (m >= 1000 ? `${(m / 1000).toFixed(m >= 10000 ? 0 : 1)} km` : `${Math.round(m / 10) * 10} m`);
@@ -322,15 +330,66 @@
       const j = await getRoute(from, dest);
       if (current !== dest) return;
       if (j.error) return renderDir(`<div class="err">${esc(j.error)}</div>`);
-      drawRoute(j);
-      routeInUrl();
+      await loadReports();
+      if (current !== dest) return;
+      routes = [j, ...(j.alts || [])];
+      showRoute(0, true);
+    } catch {
+      renderDir('<div class="err">Routing failed, try again</div>');
+    }
+  }
+
+  const ago = (t) => {
+    const m = Math.max(1, Math.round((Date.now() - t) / 60000));
+    return m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
+  };
+
+  async function loadReports() {
+    try {
+      const r = await fetch('/api/reports');
+      reports = r.ok ? (await r.json()).reports || [] : [];
+    } catch {
+      reports = [];
+    }
+    repMarks.forEach((m) => m.remove());
+    repMarks = reports.map((r) => {
+      const el = Object.assign(document.createElement('div'), { className: `rep ${r.kind}`, title: `${KIND[r.kind]}, ${ago(r.at)}${r.n > 1 ? `, seen by ${r.n}` : ''}`, textContent: '!' });
+      return new maplibregl.Marker({ element: el }).setLngLat([r.lon, r.lat]).addTo(map);
+    });
+  }
+
+  // Draw route k of the choices and list it, with what other drivers reported on it.
+  function showRoute(k, fit = false) {
+    const j = routes[k];
+    drawRoute(j);
+    routeInUrl();
+    if (fit) {
       const b = new maplibregl.LngLatBounds();
       j.geometry.coordinates.forEach((c) => b.extend(c));
       map.fitBounds(b, { padding: { top: 60, bottom: 60, left: window.innerWidth > 640 ? 440 : 40, right: 60 }, maxZoom: 16 });
-      const ferry = j.steps.some((s) => s.ferry);
-      renderDir(`<div class="sum"><div><b>${mins(j.duration)}</b><small>${km(j.distance)} · arrive ${eta(j.duration)}</small>${ferry ? '<small class="warn">includes a ferry</small>' : ''}</div>${navigator.geolocation ? `<button class="go" data-a="start">${I.up(0, 18)}Start</button>` : ''}</div><ol class="steps">${j.steps.map((s, i) => `<li data-i="${i}" tabindex="0" role="button"><span class="si">${icon(s, 20)}</span><span class="st">${esc(s.text)}</span><small>${s.distance ? km(s.distance) : ''}</small></li>`).join('')}</ol>${j.stepsCut ? `<div class="note">The last ${j.stepsCut} steps are not listed; the line shows the whole route.</div>` : ''}`);
+    }
+    const hits = FliskNav.onRoute(j, reports);
+    const clear = routes.findIndex((x) => !FliskNav.onRoute(x, reports).length);
+    const warn = hits.length
+      ? `<div class="alert"><b>${hits.map((h) => `${KIND[h.kind]} ${ago(h.at)}${h.n > 1 ? ` (seen by ${h.n})` : ''}`).join(' · ')}</b> on this route.${clear >= 0 ? ` <button class="lnk" data-alt="${clear}">Try another way</button>` : ' No other way avoids it.'}</div>`
+      : '';
+    const chips = routes.length > 1 ? `<div class="alts">${routes.map((x, i) => `<button data-alt="${i}" class="${i === k ? 'on' : ''}"><b>${mins(x.duration)}</b><small>${km(x.distance)}${FliskNav.onRoute(x, reports).length ? ' · ⚠' : ''}</small></button>`).join('')}</div>` : '';
+    const ferry = j.steps.some((s) => s.ferry);
+    renderDir(`${chips}${warn}<div class="sum"><div><b>${mins(j.duration)}</b><small>${km(j.distance)} · arrive ${eta(j.duration)}</small>${ferry ? '<small class="warn">includes a ferry</small>' : ''}</div>${navigator.geolocation ? `<button class="go" data-a="start">${I.up(0, 18)}Start</button>` : ''}</div><ol class="steps">${j.steps.map((s, i) => `<li data-i="${i}" tabindex="0" role="button"><span class="si">${icon(s, 20)}</span><span class="st">${esc(s.text)}</span><small>${s.distance ? km(s.distance) : ''}</small></li>`).join('')}</ol>${j.stepsCut ? `<div class="note">The last ${j.stepsCut} steps are not listed; the line shows the whole route.</div>` : ''}<div class="note">Reports come from people using this map. Nobody knows about a closure until someone reports it.</div>`);
+  }
+
+  // "Report a problem here": the four kinds, then POST to /api/reports.
+  function renderReport(p) {
+    panel.innerHTML = `<div class="dir"><button class="back" data-a="back-place">${I.back}${esc(p.name)}</button><h2 class="rh">Report a problem here</h2><div class="kinds">${Object.entries(KIND).map(([k, t]) => `<button data-report="${k}">${t}</button>`).join('')}</div><div class="note" style="padding:8px 0">Others see it on their route for a few hours. Only report what you see.</div></div>`;
+    panel.hidden = false;
+  }
+  async function sendReport(kind, at) {
+    try {
+      const r = await fetch('/api/reports', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind, lat: at.lat, lon: at.lon }) });
+      toast(r.ok ? 'Thanks, reported' : r.status === 429 ? 'Too many reports, try later' : 'Could not send the report');
+      if (r.ok) await loadReports();
     } catch {
-      renderDir('<div class="err">Routing failed, try again</div>');
+      toast('Could not send the report');
     }
   }
 
@@ -363,7 +422,11 @@
   function startNav() {
     if (!routeData || !navigator.geolocation || nav) return;
     pickingStart = false;
-    nav = { route: routeData, prep: FliskNav.prepare(routeData), spoken: -1, off: 0, last: null, muted: false, done: false, rerouting: false, at: 0 };
+    nav = { route: routeData, prep: FliskNav.prepare(routeData), spoken: -1, off: 0, last: null, muted: false, done: false, rerouting: false, at: 0, hits: FliskNav.onRoute(routeData, reports), told: new Set(), alert: null, reporting: false };
+    nav.timer = setInterval(async () => {
+      await loadReports(); // other drivers keep reporting while you drive
+      if (nav) nav.hits = FliskNav.onRoute(nav.route, reports);
+    }, 120000);
     $('#app').classList.add('navigating');
     nav.watch = navigator.geolocation.watchPosition(onFix, () => toast('Waiting for your location…'), { enableHighAccuracy: true, maximumAge: 1000, timeout: 30000 });
     navigator.wakeLock?.request('screen').then((w) => nav && (nav.wake = w)).catch(() => {});
@@ -374,6 +437,7 @@
   function endNav() {
     if (!nav) return;
     navigator.geolocation.clearWatch(nav.watch);
+    clearInterval(nav.timer);
     nav.wake?.release?.().catch(() => {});
     if ('speechSynthesis' in window) speechSynthesis.cancel();
     nav = null;
@@ -397,7 +461,9 @@
     const rem = FliskNav.remaining(r, nav.at);
     el.innerHTML = nav.done
       ? `<div class="top"><span class="big">${I.pin}</span><div><b>You have arrived</b><small>${esc(current?.name || '')}</small></div></div><div class="bot"><button class="end-nav" data-n="end">Done</button></div>`
-      : `<div class="top"><span class="big">${icon(s, 40)}</span><div><b>${up.index === r.steps.length - 1 ? 'Arrive in' : 'In'} ${km(up.distance)}</b><span class="what">${esc(s.text)}</span></div></div><div class="bot"><div><b>${mins(rem.duration)}</b><small>${km(rem.distance)} · arrive ${eta(rem.duration)}</small></div><button class="ib" data-n="mute" aria-label="${nav.muted ? 'Unmute voice' : 'Mute voice'}" title="${nav.muted ? 'Unmute voice' : 'Mute voice'}">${nav.muted ? svg('<path d="M11 5 6 9H2v6h4l5 4zM22 9l-6 6M16 9l6 6"/>') : svg('<path d="M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>')}</button><button class="end-nav" data-n="end">End</button></div>`;
+      : nav.reporting
+        ? `<div class="bot rep"><b>Report here:</b>${Object.entries(KIND).map(([k, t]) => `<button data-n="rk:${k}">${t}</button>`).join('')}<button class="ib" data-n="report" aria-label="Cancel">${I.x}</button></div>`
+        : `<div class="top"><span class="big">${icon(s, 40)}</span><div><b>${up.index === r.steps.length - 1 ? 'Arrive in' : 'In'} ${km(up.distance)}</b><span class="what">${esc(s.text)}</span>${nav.alert ? `<span class="navwarn">⚠ ${KIND[nav.alert.kind]} ${nav.alert.dist < 60 ? 'right here' : `in ${km(nav.alert.dist)}`}, reported ${ago(nav.alert.at)}</span>` : ''}</div></div><div class="bot"><div><b>${mins(rem.duration)}</b><small>${km(rem.distance)} · arrive ${eta(rem.duration)}</small></div><button class="ib" data-n="report" aria-label="Report a problem here" title="Report a problem here">${svg('<path d="M12 3 2 21h20zM12 10v5M12 18v.5"/>')}</button><button class="ib" data-n="mute" aria-label="${nav.muted ? 'Unmute voice' : 'Mute voice'}" title="${nav.muted ? 'Unmute voice' : 'Mute voice'}">${nav.muted ? svg('<path d="M11 5 6 9H2v6h4l5 4zM22 9l-6 6M16 9l6 6"/>') : svg('<path d="M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>')}</button><button class="end-nav" data-n="end">End</button></div>`;
   }
 
   async function reroute(pos) {
@@ -410,9 +476,13 @@
       const j = await getRoute({ lon: pos[0], lat: pos[1] }, current);
       if (!nav || j.error) return;
       from = { name: 'Your location', lon: pos[0], lat: pos[1] };
-      drawRoute(j);
-      nav.route = j;
-      nav.prep = FliskNav.prepare(j);
+      const pick = [j, ...(j.alts || [])].find((x) => !FliskNav.onRoute(x, reports).length) || j; // a way that avoids what others reported
+      drawRoute(pick);
+      nav.route = pick;
+      nav.hits = FliskNav.onRoute(pick, reports);
+      nav.alert = null;
+      nav.told = new Set();
+      nav.prep = FliskNav.prepare(pick);
       nav.spoken = -1;
       nav.off = 0;
       nav.at = 0;
@@ -442,6 +512,12 @@
       nav.spoken = up.index;
       say(`${up.distance > 30 ? `In ${nowDist(up.distance)}, ` : ''}${nav.route.steps[up.index].text}`);
     }
+    const ahead = nav.hits.find((h) => h.along > nav.at - 20 && h.along - nav.at < 2500);
+    nav.alert = ahead ? { ...ahead, dist: Math.max(0, Math.round(ahead.along - nav.at)) } : null;
+    if (ahead && nav.alert.dist <= 1000 && !nav.told.has(ahead.id)) {
+      nav.told.add(ahead.id);
+      say(`${KIND[ahead.kind]} reported ahead in ${nowDist(Math.max(50, nav.alert.dist))}`);
+    }
     let head = Number.isFinite(p.coords.heading) ? p.coords.heading : null;
     if (head == null && nav.last && FliskNav.haversine(nav.last, pos) > 5) head = bearing(nav.last, pos);
     if (!nav.last || FliskNav.haversine(nav.last, pos) > 5) nav.last = pos;
@@ -450,11 +526,21 @@
     paintNav();
   }
 
-  document.addEventListener('click', (e) => {
+  document.addEventListener('click', async (e) => {
     const n = e.target.closest('#nav [data-n]')?.dataset.n;
     if (n === 'end') {
       endNav();
       if (current && inDir) void directions();
+    }
+    if (n === 'report' && nav) {
+      nav.reporting = !nav.reporting;
+      paintNav();
+    }
+    if (n?.startsWith('rk:') && nav && me) {
+      nav.reporting = false;
+      paintNav();
+      await sendReport(n.slice(3), { lon: me[0], lat: me[1] });
+      if (nav) nav.hits = FliskNav.onRoute(nav.route, reports);
     }
     if (n === 'mute' && nav) {
       nav.muted = !nav.muted;
@@ -483,6 +569,14 @@
       mode = m.dataset.mode;
       return directions();
     }
+    const alt = e.target.closest('[data-alt]');
+    if (alt && routes[+alt.dataset.alt]) return showRoute(+alt.dataset.alt, true);
+    const rp = e.target.closest('[data-report]');
+    if (rp && current) {
+      await sendReport(rp.dataset.report, current);
+      renderPlace(current);
+      return loadDetails(current);
+    }
     const li = e.target.closest('li[data-i]');
     if (li) return showStep(+li.dataset.i);
     const d = e.target.closest('.desc');
@@ -494,6 +588,11 @@
       directions();
     }
     if (a === 'start') startNav();
+    if (a === 'report' && current) renderReport(current);
+    if (a === 'back-place' && current) {
+      renderPlace(current);
+      loadDetails(current);
+    }
     if (a === 'swap' && from && current) {
       const was = current;
       current = clean({ name: from.name, lat: from.lat, lon: from.lon });

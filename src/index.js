@@ -9,6 +9,9 @@
 
 import { handleMcp } from './mcp.js';
 import { product } from './mcp-tools.js';
+import { bookFor, parseReport, Reports, KINDS } from './reports.js';
+
+export { Reports };
 
 export const MAPLIBRE = {
   js: 'https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js',
@@ -113,8 +116,8 @@ export function stepText(s) {
 const MAX_STEPS = 2000;
 
 // The route a client needs to navigate: the line, and per step its sentence, length, kind of turn and where it is.
-export function shapeRoute(j) {
-  const r = j?.routes?.[0];
+export function shapeRoute(j, which = 0) {
+  const r = j?.routes?.[which];
   if (j?.code !== 'Ok' || !r) return null;
   const steps = (r.legs || [])
     .flatMap((l) => l.steps || [])
@@ -141,8 +144,8 @@ async function route(url, { fetch = globalThis.fetch, cache = globalThis.caches?
   const a = lonLat(url.searchParams.get('from'));
   const b = lonLat(url.searchParams.get('to'));
   if (!a || !b) return json({ error: 'add ?from=lon,lat&to=lon,lat' }, 400);
-  const upstream = `https://routing.openstreetmap.de/${PROFILES[profile]}/route/v1/driving/${a.join(',')};${b.join(',')}?overview=full&geometries=geojson&steps=true`;
-  const key = new Request(`https://maps.flisk.si/cache/route/v2/${profile}/${a.join(',')};${b.join(',')}`);
+  const upstream = `https://routing.openstreetmap.de/${PROFILES[profile]}/route/v1/driving/${a.join(',')};${b.join(',')}?overview=full&geometries=geojson&steps=true&alternatives=true`;
+  const key = new Request(`https://maps.flisk.si/cache/route/v3/${profile}/${a.join(',')};${b.join(',')}`);
   try {
     const hit = await cache?.match(key);
     if (hit) return json(await hit.json(), 200, 3600);
@@ -150,7 +153,13 @@ async function route(url, { fetch = globalThis.fetch, cache = globalThis.caches?
   let shaped = null;
   try {
     const r = await fetch(upstream, { headers: { 'user-agent': 'flisk-maps/1.0 (+https://maps.flisk.si)', accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
-    shaped = r.ok ? shapeRoute(await r.json()) : null;
+    if (r.ok) {
+      const body = await r.json();
+      shaped = shapeRoute(body);
+      // Other ways, for short trips only (a long trip's alternatives would triple the answer).
+      const alts = shaped && shaped.distance < 300000 ? [1, 2].map((i) => shapeRoute(body, i)).filter(Boolean) : [];
+      if (alts.length) shaped.alts = alts;
+    }
   } catch {}
   if (!shaped) return json({ error: 'no route between these points' }, 404);
   try {
@@ -159,12 +168,33 @@ async function route(url, { fetch = globalThis.fetch, cache = globalThis.caches?
   return json(shaped, 200, 3600);
 }
 
+const sha = async (t) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('');
+
+// GET lists the live reports; POST {kind, lat, lon} adds one (from this site only).
+async function reports(request, url, env, deps, self) {
+  const book = deps.reports || bookFor(env);
+  if (!book) return json({ reports: [], kinds: KINDS });
+  try {
+    if (request.method === 'GET') return json({ reports: await book.list(), kinds: KINDS }, 200, 20);
+    if (request.method !== 'POST') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, POST' } });
+    if (request.headers.get('origin') !== self) return json({ error: 'reports can only be sent from maps.flisk.si' }, 403);
+    const r = parseReport(await request.json().catch(() => null));
+    if (!r) return json({ error: 'send {kind: closed|blocked|works|accident, lat, lon}' }, 400);
+    const who = await sha(`${request.headers.get('cf-connecting-ip') || ''}|${env?.PUBLIC_ORIGIN || ''}`);
+    const out = await book.add(r, who);
+    return out.error ? json(out, 429) : json(out, 201);
+  } catch {
+    return json({ error: 'reports are unavailable right now' }, 503);
+  }
+}
+
 export async function handle(request, env = {}, deps = {}) {
   const url = new URL(request.url);
   if (url.pathname === '/mcp') {
     const o = origins(env);
     return handleMcp(request, product, { fetch: deps.fetch || globalThis.fetch, cache: deps.cache === undefined ? globalThis.caches?.default : deps.cache, origins: o, route, lonLat, shapeRoute });
   }
+  if (url.pathname === '/api/reports') return reports(request, url, env, deps, origins(env).self);
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } });
   const o = origins(env);
   if (url.pathname === '/') {
