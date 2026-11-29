@@ -261,3 +261,33 @@ test('us/arizona is built as us-arizona', async () => {
   const f = (id, parent) => ({ properties: { id, name: id, parent, urls: { pbf: `https://x/${id}.pbf` } } });
   expect(leaves([f('north-america'), f('us', 'north-america'), f('us/arizona', 'us')]).map((r) => r.id)).toEqual(['us-arizona']);
 });
+
+describe('visits pick the next regions', async () => {
+  const { leaves, order } = await import('../scripts/places-world.js');
+  const { visitKeys, fresh } = await import('../src/visits.js');
+  const f = (id, parent, extra = {}) => ({ properties: { id, name: id, parent, urls: { pbf: `https://x/${id}.pbf` }, ...extra } });
+  const all = leaves([f('europe'), f('belgium', 'europe', { 'iso3166-1:alpha2': ['BE'] }), f('north-america'), f('us', 'north-america', { 'iso3166-1:alpha2': ['US'] }), f('us/arizona', 'us', { 'iso3166-2': ['US-AZ'] }), f('us/utah', 'us', { 'iso3166-2': ['US-UT'] }), f('africa'), f('kenya', 'africa', { 'iso3166-1:alpha2': ['KE'] })]);
+  test('a region gets the codes of everything it is in', () => {
+    expect(all.find((r) => r.id === 'us-arizona').codes).toEqual(['US-AZ', 'US']);
+  });
+  test('visitors from Arizona put Arizona first, then the rest of the US, then the usual order', () => {
+    expect(order(all, {}, '2026-11-29', { US: { n: 3 }, 'US-AZ': { n: 3 } }).map((r) => r.id)).toEqual(['us-arizona', 'us-utah', 'belgium', 'kenya']);
+    expect(order(all, {}, '2026-11-29', {}).map((r) => r.id)).toEqual(['belgium', 'us-arizona', 'us-utah', 'kenya']);
+  });
+  test('a visit counts its country and region, never a bot, each once per ten minutes', () => {
+    const req = (cf, ua = 'Mozilla/5.0') => Object.assign(new Request('https://maps.flisk.si/', { headers: { 'user-agent': ua } }), { cf });
+    expect(visitKeys(req({ country: 'NL', regionCode: 'NB' }))).toEqual(['NL', 'NL-NB']);
+    expect(visitKeys(req({ country: 'NL' }, 'Googlebot/2.1'))).toEqual([]);
+    expect(visitKeys(req({}))).toEqual([]);
+    expect(fresh(['ZZ'], 1e12)).toEqual(['ZZ']);
+    expect(fresh(['ZZ'], 1e12 + 60e3)).toEqual([]);
+  });
+  test('the page counts the visit and /api/visits lists the counts', async () => {
+    const added = [];
+    const visits = { add: async (k) => void added.push(...k), list: async () => ({ NL: { n: 1, last: '2026-11-29' } }) };
+    const r = Object.assign(new Request('https://maps.flisk.si/', { headers: { 'user-agent': 'Mozilla/5.0' } }), { cf: { country: 'BE', regionCode: 'VAN' } });
+    await handle(r, {}, { visits });
+    expect(added).toEqual(['BE', 'BE-VAN']);
+    expect((await (await handle(new Request('https://maps.flisk.si/api/visits'), {}, { visits })).json()).visits.NL.n).toBe(1);
+  });
+});

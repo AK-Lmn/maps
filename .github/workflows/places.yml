@@ -1,20 +1,13 @@
-# Every night: build day-out places for the next regions of the world from OpenStreetMap (Geofabrik extracts) and add
-# them to the `places` branch, which maps.flisk.si serves at /places/w/ (src/index.js). About 500 regions; a run does
-# what fits in its time, so the world fills in over a week or two, then each region is refreshed every 90 days.
+# Every night: build day-out places for two more regions of the world from OpenStreetMap (Geofabrik extracts) and add
+# them to the `places` branch, which maps.flisk.si serves at /places/w/ (src/index.js). Regions where the map's
+# visitors are come first (maps.flisk.si/api/visits, counts per country and region only), then the rest of the world;
+# each region is refreshed every 90 days.
 # Free: GitHub Actions minutes are free for a public repo, and the branch is plain git.
 name: Places
 
 on:
   schedule:
     - cron: '17 1 * * *'
-  workflow_dispatch:
-    inputs:
-      minutes:
-        description: Minutes to spend building
-        default: '150'
-      only:
-        description: Only these Geofabrik region ids, comma separated (empty for the next in line)
-        default: ''
 
 permissions:
   contents: write
@@ -27,7 +20,7 @@ jobs:
   build:
     name: Build places
     runs-on: ubuntu-latest
-    timeout-minutes: 200
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -52,10 +45,7 @@ jobs:
             printf '# Day-out places for maps.flisk.si\n\nBuilt every night by .github/workflows/places.yml on main. Data: OpenStreetMap contributors (ODbL), via download.geofabrik.de.\n' > data/README.md
           fi
       - name: Build the next regions
-        env:
-          MINUTES: ${{ inputs.minutes || '150' }}
-          ONLY: ${{ inputs.only }}
-        run: bun scripts/places-world.js data --minutes "$MINUTES" ${ONLY:+--only "$ONLY"}
+        run: bun scripts/places-world.js data --max 2 --minutes 150
       - name: Commit and push
         run: |
           cd data
