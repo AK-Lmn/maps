@@ -65,7 +65,17 @@
     return { distance: Math.round(left), duration: Math.round(route.duration * (route.distance > 0 ? left / route.distance : 0)) };
   }
 
-  const api = { haversine, prepare, locate, upcoming, arrow, remaining };
+  // Reports that sit on a route (within `within` metres of its line), nearest the start first, each with its place along it.
+  function onRoute(route, reports, within = 40) {
+    if (!reports.length || !route.geometry.coordinates.length) return [];
+    const prep = prepare(route);
+    return reports
+      .map((r) => ({ ...r, ...locate(prep, [r.lon, r.lat]) }))
+      .filter((r) => r.off <= within)
+      .sort((a, b) => a.along - b.along);
+  }
+
+  const api = { haversine, prepare, locate, upcoming, arrow, remaining, onRoute };
   root.FliskNav = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

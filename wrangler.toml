@@ -2,7 +2,8 @@ name = "flisk-maps"
 main = "src/index.js"
 compatibility_date = "2026-10-01"
 
-# maps.flisk.si on the flisk.si zone. No database, no KV, no secrets.
+# maps.flisk.si on the flisk.si zone. No database, no KV, no secrets. The one stored thing is the list of road
+# reports from users, in a Durable Object (src/reports.js).
 routes = [{ pattern = "maps.flisk.si", custom_domain = true }]
 
 # public/app.js and public/app.css; everything else (/, /api/route) runs the Worker.
@@ -15,3 +16,12 @@ SEARCH_ORIGIN = "https://search.flisk.si"   # the search bar on the map is SEARC
 CHAT_ORIGIN = "https://chat.flisk.si"       # "Ask" (advanced search) opens chat.flisk.si/?mode=search&q=
 
 # Local: bunx wrangler@4 dev --port 8787 --var SEARCH_ORIGIN:http://localhost:8788 --var PUBLIC_ORIGIN:http://localhost:8787
+
+# Road reports ("road closed here") kept for a few hours each; see src/reports.js. Deploy creates the object.
+[[durable_objects.bindings]]
+name = "REPORTS"
+class_name = "Reports"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Reports"]
