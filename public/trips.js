@@ -5,6 +5,10 @@
   // setting: indoor | mixed (good parts indoors) | outdoor. minAge: the youngest it is for (0 = all ages).
   // dates: a place open only part of the year, { from, to } as YYYY-MM-DD. since: the year it opened.
   // Add a place here with facts from its own website; leave a field out rather than guess it.
+  // hours: the opening hours, from the place's own website. A list of periods { from?, to?, week }, where week is
+  //   Monday..Sunday and each day is 'HH:MM-HH:MM' (', ' between two slots) or null for closed. Outside every period
+  //   the hours are unknown. special: { 'YYYY-MM-DD': 'HH:MM-HH:MM' | null } for holidays. closed: [{ from, to, why }].
+  //   Leave hours out when the website has no clear table; the card then says to check the website.
   // logo: false when the site's icon is not the place's own logo; the list then shows an emoji for the kind of place.
   const PLACES = [
     {
@@ -60,6 +64,12 @@
       tags: ['museum'],
       note: 'A huge model railway world, all indoors.',
       web: 'https://www.miniworldrotterdam.com',
+      hours: [
+        { to: '2026-12-17', week: [null, null, '12:00-17:00', '12:00-17:00', '12:00-17:00', '10:00-17:00', '13:00-17:00'] },
+        { from: '2026-12-18', to: '2027-01-03', week: ['10:00-17:00', '10:00-17:00', '10:00-17:00', '10:00-17:00', '10:00-17:00', '10:00-17:00', '13:00-17:00'] },
+      ],
+      special: { '2026-12-25': null, '2027-01-01': null },
+      closed: [{ from: '2027-01-04', to: '2027-03-29', why: 'Closed while it moves' }],
     },
     {
       id: 'bergs-winterparadijs',
@@ -75,6 +85,8 @@
       note: 'Seasonal ice rink on the Grote Markt, with an indoor and an outdoor rink and a heated winter pavilion.',
       web: 'https://www.stichtingwinterevents.nl/evenementen/bergs-winterparadijs/',
       logo: false, // the site's icon is WordPress's own, not the event's
+      hours: [{ from: '2026-11-27', to: '2027-01-03', week: Array(7).fill('11:00-24:00') }],
+      special: { '2026-12-23': '12:00-24:00', '2026-12-24': '11:00-18:00', '2026-12-30': '12:00-24:00', '2026-12-31': '11:00-18:00' },
     },
     {
       id: 'kleine-biesbosch',
@@ -89,6 +101,54 @@
       tags: ['playground', 'bowling'],
       note: 'Indoor playground with a four-storey climbing frame and trampolines; outside an air trampoline, a zip line, sandpits and a pond to boat across to an island. Bowling and a restaurant too.',
       web: 'https://dekleinebiesbosch.nl',
+      hours: [{ week: [null, null, '12:00-18:00', null, '12:00-18:00', '10:00-18:00', '10:00-18:00'] }], // Mon, Tue, Thu: groups on request
+      special: { '2026-12-25': null, '2026-12-26': '10:00-17:00', '2027-01-01': null },
+    },
+    {
+      id: 'funzone-breda',
+      name: 'FunZone Breda',
+      aka: ['FunZone'],
+      kind: 'Indoor playground',
+      address: 'Terheijdenseweg 500, 4826 AB Breda, Netherlands',
+      lat: 51.61496,
+      lon: 4.77473,
+      setting: 'indoor',
+      minAge: 0,
+      tags: ['playground', 'trampoline'],
+      note: 'Big indoor playground and glow-in-the-dark minigolf. The trampoline park is for ages 6+ (ages 0 to 5: weekends 10:00 to 11:00 only).',
+      web: 'https://www.funzone.nl/locaties/breda/',
+      hours: [{ week: Array(7).fill('09:00-18:00') }],
+    },
+    {
+      id: 'monkey-town-breda',
+      name: 'Monkey Town Breda',
+      aka: ['Monkey Town'],
+      kind: 'Indoor playground',
+      address: 'Tramsingel 48, 4814 AC Breda, Netherlands',
+      lat: 51.59097,
+      lon: 4.76474,
+      setting: 'indoor',
+      minAge: 0,
+      tags: ['playground', 'trampoline'],
+      note: 'Indoor playground for ages 0 to 12, with a toddler zone, a fun house and a trampoline zone.',
+      web: 'https://monkeytown.eu/nl/breda/home',
+      hours: [{ week: Array(7).fill('09:00-18:00') }],
+      special: { '2026-12-24': '09:00-17:00', '2026-12-25': null, '2026-12-26': '10:00-17:00', '2026-12-31': '09:00-17:00', '2027-01-01': '10:00-17:00' },
+    },
+    {
+      id: 'funzone-roosendaal-trampoline',
+      name: 'FunZone Roosendaal trampoline park',
+      aka: ['FunZone', 'FunZone Roosendaal', 'Krazy Kangaroo'],
+      kind: 'Trampoline park',
+      address: 'De Stok 10B, 4703 SZ Roosendaal, Netherlands',
+      lat: 51.53664,
+      lon: 4.4349,
+      setting: 'indoor',
+      minAge: 6,
+      tags: ['trampoline'],
+      note: 'Indoor trampoline park for ages 6+. The same building has an indoor playground and glow-in-the-dark lasergame.',
+      web: 'https://www.funzone.nl/locaties/roosendaal/trampoline-springen/',
+      hours: [{ week: ['15:00-20:00', '15:00-18:00, 19:00-20:00', '14:00-20:00', '15:00-18:00, 19:00-20:00', '15:00-20:00', '11:00-20:00', '11:00-20:00'] }],
     },
   ];
 
@@ -101,6 +161,7 @@
     ['christmas', 'Christmas'],
     ['fairytales', 'Fairy tales'],
     ['playground', 'Playgrounds'],
+    ['trampoline', 'Trampolines'],
     ['bowling', 'Bowling'],
   ];
 
@@ -120,6 +181,19 @@
     return date >= p.dates.from && date <= p.dates.to;
   }
 
+  const DAYS = ['Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays', 'Sundays'];
+  const dash = (h) => h.replace(/-/g, '–');
+  // The hours on a date: { open: 'HH:MM–HH:MM' } or { closed: 'why' }, or null when the website gives none for it.
+  function hoursOn(p, date) {
+    const shut = (p.closed || []).find((c) => date >= c.from && date <= c.to);
+    if (shut) return { closed: `${shut.why}, ${day(shut.from)} to ${day(shut.to)}` };
+    if (p.special && date in p.special) return p.special[date] ? { open: dash(p.special[date]), holiday: true } : { closed: `Closed on ${day(date)}` };
+    const per = (p.hours || []).find((h) => (!h.from || date >= h.from) && (!h.to || date <= h.to));
+    if (!per) return null;
+    const wd = (new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7; // Monday = 0
+    return per.week[wd] ? { open: dash(per.week[wd]) } : { closed: `Closed on ${DAYS[wd]}` };
+  }
+
   // weather: sun | cloud | rain | unknown. Rain (or snow) hides outdoor-only places and puts indoor ones first.
   // opts: { from: {lat, lon}, date: 'YYYY-MM-DD', kids: [ages], adults, weather, want: [tags] }
   function recommend(opts, places = PLACES) {
@@ -133,10 +207,11 @@
       const season = inSeason(p, opts.date);
       let why = '';
       if (season === false) why = opts.date < p.dates.from ? `Opens ${day(p.dates.from)}` : `Closed for the season since ${day(p.dates.to)}`;
+      else if (hoursOn(p, opts.date)?.closed) why = hoursOn(p, opts.date).closed;
       else if (youngest != null && youngest < (p.minAge || 0)) why = `For ages ${p.minAge}+, the youngest is ${youngest}`;
       else if (wet && p.setting === 'outdoor') why = 'Outdoors, and rain is forecast';
       else if (want.length && !p.tags.some((t) => want.includes(t))) why = 'Not what you picked';
-      const out = { ...p, km: opts.from ? Math.round(km(opts.from, p)) : null, seasonal: season === true };
+      const out = { ...p, open: hoursOn(p, opts.date), km: opts.from ? Math.round(km(opts.from, p)) : null, seasonal: season === true };
       if (why) hidden.push({ ...out, why });
       else fits.push(out);
     }
@@ -145,9 +220,12 @@
     return { fits, hidden, youngest, people: (opts.adults || 0) + kids.length };
   }
 
-  // The short facts shown on a suggestion: seasonal, setting, age, opened.
+  // The short facts shown on a suggestion: hours that day, seasonal, setting, age, opened.
   function badges(p, weather) {
     const b = [];
+    // p.open is set by recommend() for the chosen day; a place card has no day, so it gets no hours badge.
+    if (p.open?.open) b.push({ text: `Open ${p.open.open}${p.open.holiday ? ' (holiday hours)' : ''}`, tone: 'ok' });
+    else if (p.open === null) b.push({ text: 'Hours: check their website', tone: 'warn' });
     if (p.seasonal) b.push({ text: `${p.dates.label || 'Seasonal'} · until ${day(p.dates.to)}`, tone: 'season' });
     b.push({ text: { indoor: 'Indoor', mixed: 'Partly indoor', outdoor: 'Outdoor' }[p.setting], tone: p.setting === 'outdoor' && weather !== 'sun' ? 'warn' : 'ok' });
     b.push({ text: p.minAge ? `Ages ${p.minAge}+` : 'All ages', tone: '' });
@@ -169,7 +247,7 @@
     return best ? best.x : null;
   }
 
-  const api = { PLACES, known, INTERESTS, km, inSeason, recommend, badges, day };
+  const api = { PLACES, known, INTERESTS, km, inSeason, hoursOn, recommend, badges, day };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.FliskTrips = api;
 })(typeof self !== 'undefined' ? self : this);

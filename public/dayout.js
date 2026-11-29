@@ -87,7 +87,7 @@
 
   // A logo per place: the site's own icon (the same icon service search.flisk.si uses), and an emoji for the kind
   // of place underneath, which shows when the icon is missing or blocked.
-  const KIND_ICON = { 'Theme park': '🎢', 'Swimming pool': '🏊', 'Safari park': '🦒', 'Model world': '🏘️', 'Ice rink': '⛸️', 'Recreation farm': '🐐' };
+  const KIND_ICON = { 'Theme park': '🎢', 'Swimming pool': '🏊', 'Safari park': '🦒', 'Model world': '🏘️', 'Ice rink': '⛸️', 'Recreation farm': '🐐', 'Indoor playground': '🛝', 'Trampoline park': '🤸' };
   const host = (u) => {
     try {
       return new URL(u).hostname.replace(/^www\./, '');

@@ -42,6 +42,31 @@ describe('day out ideas', () => {
     const dry = T.recommend({ ...base, want: ['swimming', 'museum', 'rides', 'playground'], weather: 'sun' });
     expect(dry.fits.map((p) => p.km)).toEqual([...dry.fits.map((p) => p.km)].sort((a, b) => a - b));
   });
+  test('the trampoline park in Roosendaal is for ages 6 and up', () => {
+    const tramp = { ...base, kids: [6], want: ['trampoline'], date: '2026-12-05' };
+    expect(names(T.recommend(tramp))).toContain('funzone-roosendaal-trampoline');
+    const small = T.recommend({ ...tramp, kids: [3, 7] });
+    expect(names(small)).not.toContain('funzone-roosendaal-trampoline');
+    expect(small.hidden.find((p) => p.id === 'funzone-roosendaal-trampoline').why).toBe('For ages 6+, the youngest is 3');
+    expect(names(small)).toEqual(expect.arrayContaining(['funzone-breda', 'monkey-town-breda']));
+  });
+  test('opening hours for the day, holidays and closed days', () => {
+    expect(T.hoursOn(T.PLACES.find((p) => p.id === 'monkey-town-breda'), '2026-12-05')).toEqual({ open: '09:00–18:00' });
+    expect(T.hoursOn(T.PLACES.find((p) => p.id === 'monkey-town-breda'), '2026-12-24')).toEqual({ open: '09:00–17:00', holiday: true });
+    const xmas = T.recommend({ ...base, date: '2026-12-25' });
+    expect(xmas.hidden.find((p) => p.id === 'monkey-town-breda').why).toBe('Closed on 25 Dec');
+    const tue = T.recommend({ ...base, date: '2026-12-08' }); // a Tuesday
+    expect(tue.hidden.find((p) => p.id === 'kleine-biesbosch').why).toBe('Closed on Tuesdays');
+    expect(tue.hidden.find((p) => p.id === 'miniworld').why).toBe('Closed on Tuesdays');
+    expect(T.recommend({ ...base, date: '2027-02-01' }).hidden.find((p) => p.id === 'miniworld').why).toBe('Closed while it moves, 4 Jan to 29 Mar');
+    expect(T.hoursOn(T.PLACES.find((p) => p.id === 'funzone-roosendaal-trampoline'), '2026-12-08')).toEqual({ open: '15:00–18:00, 19:00–20:00' });
+  });
+  test('the card says the hours that day, or to check the website', () => {
+    const r = T.recommend({ ...base, date: '2026-12-05' });
+    const card = (id) => T.badges(r.fits.find((p) => p.id === id), 'cloud').map((b) => b.text);
+    expect(card('monkey-town-breda')).toContain('Open 09:00–18:00');
+    expect(card('efteling')).toContain('Hours: check their website');
+  });
   test('the place OpenStreetMap calls De Belhamel is De Kleine Biesbosch', () => {
     expect(T.known({ name: 'Recreatieparadijs De Belhamel', lat: 51.71017, lon: 4.71291 })?.id).toBe('kleine-biesbosch');
     expect(T.known({ name: 'Dropped pin', lat: 51.7102, lon: 4.7129 })?.id).toBe('kleine-biesbosch');
