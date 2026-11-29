@@ -102,9 +102,13 @@
   // d: undefined while the details load, null when there are none, else { website, phone, hours, photos, ... }.
   function renderPlace(p, d) {
     const what = p.address ? `${p.name}, ${p.address}` : p.name;
-    const web = safe(d?.website);
+    const k = window.FliskTrips?.known(p); // a place on the day-out list: its own facts (ages, indoor, season)
+    const web = safe(d?.website) || (d !== undefined && k ? safe(k.web) : '');
     const photos = (d?.photos || []).filter((x) => safe(x.src));
     const strip = photos.length ? `<div class="photos">${photos.map((x) => `<a href="${esc(safe(x.href) || x.src)}" target="_blank" rel="noopener" title="${esc(x.credit || '')}"><img src="${esc(x.src)}" alt="" loading="lazy" referrerpolicy="no-referrer"></a>`).join('')}</div>` : d === undefined && p.name !== 'Dropped pin' ? '<div class="photos loading"><i></i><i></i><i></i></div>' : '';
+    const facts = k
+      ? `<div class="facts"><div class="fh">Day out</div><div class="badges">${FliskTrips.badges({ ...k, seasonal: FliskTrips.inSeason(k, new Date().toISOString().slice(0, 10)) === true }, 'sun').map((b) => `<span class="badge ${b.tone}">${esc(b.text)}</span>`).join('')}${k.tags.map((t) => `<span class="badge">${esc((FliskTrips.INTERESTS.find((i) => i[0] === t) || [t, t])[1])}</span>`).join('')}</div><p>${esc(k.note)}</p>${k.aka?.length && k.name.toLowerCase() !== p.name.toLowerCase() ? `<p class="aka">Also known as ${esc(k.name)}</p>` : ''}</div>`
+      : '';
     const desc = d?.description ? `<p class="desc">${esc(d.description)}${d.descriptionFrom ? ` <a href="${esc(safe(d.descriptionFrom.url))}" target="_blank" rel="noopener">${esc(d.descriptionFrom.name)}</a>` : ''}</p>` : '';
     const acts = [
       `<button class="act main" data-a="dir"><span>${I.dir}</span>Directions</button>`,
@@ -128,7 +132,7 @@
       `<div class="row">${I.cross}<span>${fmt(p.lat)}, ${fmt(p.lon)}</span><button class="ib" data-a="copy" aria-label="Copy coordinates">${I.copy}</button></div>`,
       d === undefined && p.name !== 'Dropped pin' ? '<div class="row muted"><span class="spin"></span><span>Looking up website, phone and photos…</span></div>' : '',
     ].join('');
-    panel.innerHTML = `${strip}<div class="ph"><h1>${esc(p.name)}</h1><div class="kind">${esc(p.kind || 'Place')}</div><button class="ib x" data-a="close" aria-label="Close">${I.x}</button>${desc}</div>
+    panel.innerHTML = `${strip}<div class="ph"><h1>${esc(p.name)}</h1><div class="kind">${esc(p.kind || 'Place')}</div><button class="ib x" data-a="close" aria-label="Close">${I.x}</button>${desc}</div>${facts}
 <div class="acts">${acts}</div><div class="rows">${rows}</div>
 <div class="note">Map data © OpenStreetMap contributors${photos.length ? ' · Photos link to their source' : ''}</div>`;
     panel.hidden = false;
@@ -648,6 +652,16 @@
     $('#layer .lbl').textContent = sat ? 'Map' : 'Satellite';
     $('#layer').setAttribute('aria-label', sat ? 'Switch to map' : 'Switch to satellite');
   });
+
+  // For public/dayout.js: open a place card, close it, and where "here" is (the user's position, else the map's centre).
+  window.FliskMaps = {
+    map,
+    panel,
+    select: (p) => select(clean(p), { fly: true }),
+    close,
+    here: () => (me ? { lat: me[1], lon: me[0], mine: true } : { lat: map.getCenter().lat, lon: map.getCenter().lng, mine: false }),
+    locate: () => new Promise((ok) => (me ? ok(true) : (geo.once('geolocate', () => ok(true)), geo.once('error', () => ok(false)), geo.trigger()))),
+  };
 
   // ---- links: ?place=lat,lon&name=&address= opens a place ----
   function openFromUrl() {
