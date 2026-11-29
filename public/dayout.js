@@ -189,7 +189,7 @@
   };
   const logo = (p, n) => {
     const h = p.logo === false ? '' : host(p.web);
-    const img = h ? `<img src="https://icons.duckduckgo.com/ip3/${esc(h)}.ico" alt="" loading="lazy" referrerpolicy="no-referrer">` : '';
+    const img = h ? `<img src="/api/icon?host=${encodeURIComponent(h)}" alt="" loading="lazy">` : '';
     return `<span class="logo" aria-hidden="true">${KIND_ICON[p.kind] || '📍'}${img}<span class="n">${n}</span></span>`;
   };
 

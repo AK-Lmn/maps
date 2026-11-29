@@ -28,7 +28,11 @@ export function leaves(features) {
     while (at.parent && byId.has(at.parent)) at = byId.get(at.parent);
     return at.id;
   };
-  return props.filter((p) => p.urls?.pbf && !parents.has(p.id) && !special.has(p.id) && /^[a-z0-9][a-z0-9-]{1,60}$/.test(p.id)).map((p) => ({ id: p.id, name: p.name, pbf: p.urls.pbf, top: top(p) }));
+  // Ids are folder names on the places branch: us/arizona becomes us-arizona.
+  return props
+    .filter((p) => p.urls?.pbf && !parents.has(p.id) && !special.has(p.id))
+    .map((p) => ({ id: p.id.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name: p.name, pbf: p.urls.pbf, top: top(p) }))
+    .filter((r) => /^[a-z0-9][a-z0-9-]{1,60}$/.test(r.id));
 }
 
 // What to build next: never built first (Europe, then North America, ...), then the oldest, once older than the refresh.
@@ -52,7 +56,7 @@ async function main() {
   if (!argv[0] || !existsSync(data)) throw new Error('usage: bun scripts/places-world.js <data-dir> [--minutes 150] [--only a,b]');
   const opt = (k) => (argv.includes(k) ? argv[argv.indexOf(k) + 1] : undefined);
   const deadline = Date.now() + Number(opt('--minutes') || 150) * 60e3;
-  const only = opt('--only')?.split(',');
+  const only = opt('--only')?.split(',').map((x) => x.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-'));
   const at = join(data, 'index.json');
   const world = existsSync(at) ? JSON.parse(readFileSync(at, 'utf8')) : { regions: {} };
   world.source = 'OpenStreetMap contributors (ODbL), via download.geofabrik.de';

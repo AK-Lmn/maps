@@ -83,6 +83,8 @@
   let reports = []; // live road reports from users
   const KIND = { closed: 'Road closed', blocked: 'Blocked', works: 'Road works', accident: 'Accident' };
   const panel = $('#panel');
+  // A site with no icon: /api/icon answers 404, and the link shows without a broken image.
+  panel.addEventListener('error', (e) => (e.target.tagName === 'IMG' && e.target.classList.contains('fav') ? e.target.remove() : null), true);
   const fmt = (n) => n.toFixed(5);
   const placeLink = (p) => `${C.self}/?place=${fmt(p.lat)},${fmt(p.lon)}&name=${encodeURIComponent(p.name)}${p.address ? `&address=${encodeURIComponent(p.address)}` : ''}#map=${Math.max(15, Math.round(map.getZoom()))}/${fmt(p.lat)}/${fmt(p.lon)}`;
   const chatLink = (q) => `${C.chat}/?mode=search&q=${encodeURIComponent(q)}`;
@@ -95,7 +97,7 @@
     }
   };
   const safe = (u) => (/^https?:\/\//i.test(String(u || '')) ? String(u) : '');
-  const favicon = (u) => `https://icons.duckduckgo.com/ip3/${encodeURIComponent(host(u))}.ico`;
+  const favicon = (u) => `/api/icon?host=${encodeURIComponent(host(u))}`;
   const DAY = { Mo: 'Monday', Tu: 'Tuesday', We: 'Wednesday', Th: 'Thursday', Fr: 'Friday', Sa: 'Saturday', Su: 'Sunday', PH: 'Public holidays' };
   const nice = (line) => line.replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH)\b/g, (d) => DAY[d]).replace(/-/g, '–');
 
