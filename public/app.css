@@ -123,3 +123,5 @@ details.hours ul{list-style:none;margin:6px 0 0 36px;padding:0;color:#3c4043;fon
 #nav .navwarn{display:block;margin-top:6px;padding:4px 8px;border-radius:6px;background:#fff;color:#a50e0e;font-size:14px;font-weight:600}
 #nav .bot.rep{flex-wrap:wrap;gap:6px}
 #nav .bot.rep button:not(.ib){padding:8px 12px;border-radius:16px;border:1px solid #dadce0;background:#fff;cursor:pointer;font:500 13px Geist,system-ui,sans-serif}
+
+.alert.war{background:#fef7e0;color:#7a4b00;border:1px solid #f9ab00}
