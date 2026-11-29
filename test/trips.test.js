@@ -148,3 +148,53 @@ describe('place tiles', () => {
     for (const p of tile) expect(['indoor', 'outdoor', 'unknown']).toContain(p.setting);
   });
 });
+
+describe('the world', () => {
+  const { shapeElement } = T;
+  const el = (tags, id = 1, type = 'relation', lat = 36.1, lon = -112.1) => ({ type, id, center: { lat, lon }, tags });
+  test('a national park and a sight with a Wikidata item are day outs; an unknown statue is not', () => {
+    expect(shapeElement(el({ boundary: 'national_park', name: 'Grand Canyon National Park' }))).toMatchObject({ kind: 'National park', tags: ['sights'], setting: 'outdoor', osm: 'R1' });
+    expect(shapeElement(el({ tourism: 'attraction', name: 'Hoover Dam', wikidata: 'Q162436' }, 2, 'way'))).toMatchObject({ kind: 'Sight', setting: 'unknown' });
+    expect(shapeElement(el({ tourism: 'attraction', name: 'Statue of a dog' }, 3, 'node'))).toBeNull();
+    expect(shapeElement(el({ boundary: 'protected_area', protect_class: '2', name: 'Zion National Park' })).kind).toBe('National park');
+    expect(T.INTERESTS.map((i) => i[0])).toContain('sights');
+  });
+  test('a circle reaches into a region box it overlaps but does not contain its centre', () => {
+    const box = [50.7, 3.3, 53.6, 7.3]; // roughly the Netherlands
+    expect(T.boxNear(box, 50.6, 4.4, 25)).toBe(true); // Brussels area, 25 km
+    expect(T.boxNear(box, 48.85, 2.35, 50)).toBe(false); // Paris
+  });
+});
+
+describe('nightly world run', async () => {
+  const { leaves, order } = await import('../scripts/places-world.js');
+  const f = (id, parent, extra = {}) => ({ properties: { id, name: id, parent, urls: { pbf: `https://x/${id}.osm.pbf` }, ...extra } });
+  const feats = [f('europe'), f('netherlands', 'europe'), f('noord-brabant', 'netherlands'), f('belgium', 'europe'), f('north-america'), f('us', 'north-america', { special_regions: ['us-west'] }), f('us-west', 'north-america'), f('utah', 'us'), f('africa'), f('kenya', 'africa')];
+  test('regions are the extracts not split further, without the overlapping special ones', () => {
+    expect(leaves(feats).map((r) => r.id).sort()).toEqual(['belgium', 'kenya', 'noord-brabant', 'utah']);
+    expect(leaves(feats).find((r) => r.id === 'utah').top).toBe('north-america');
+  });
+  test('never built first, Europe first; then the oldest once older than 90 days', () => {
+    const all = leaves(feats);
+    expect(order(all, {}).map((r) => r.id)).toEqual(['belgium', 'noord-brabant', 'utah', 'kenya']);
+    const built = { belgium: { built: '2026-01-01' }, 'noord-brabant': { built: '2026-11-01' }, utah: { built: '2025-12-01' } };
+    expect(order(all, built, '2026-11-29').map((r) => r.id)).toEqual(['kenya', 'utah', 'belgium']);
+  });
+});
+
+describe('/places/w/', () => {
+  const get = (p, d) => handle(new Request(`https://maps.flisk.si${p}`), {}, d);
+  test('serves a tile from the places branch', async () => {
+    let asked = '';
+    const r = await get('/places/w/utah/36.0_-112.5.json', { cache: null, fetch: async (u) => ((asked = String(u)), new Response('[]')) });
+    expect(asked).toBe('https://raw.githubusercontent.com/flisk-sh/maps/places/utah/36.0_-112.5.json');
+    expect(r.status).toBe(200);
+    expect(r.headers.get('content-type')).toContain('application/json');
+  });
+  test('only place file names, and a region not built yet is a 404', async () => {
+    const no = { cache: null, fetch: async () => new Response('nope', { status: 404 }) };
+    expect((await get('/places/w/../secret.json', no)).status).toBe(404);
+    expect((await get('/places/w/utah/x.json', no)).status).toBe(404);
+    expect((await get('/places/w/index.json', no)).status).toBe(404);
+  });
+});

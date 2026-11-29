@@ -182,6 +182,31 @@ export function weatherOf(code, rainChance) {
 
 // The day's forecast for a day out (Open-Meteo, free, no key; it forecasts 16 days ahead). Cached for 3 hours per
 // place (rounded to ~10 km) and day, so a group changing ages does not ask again.
+// Day-out place tiles for the world: built every night into the repo's `places` branch (.github/workflows/places.yml),
+// served from there and kept in the edge cache for a day. /places/w/index.json lists the regions built so far.
+const PLACES_RAW = 'https://raw.githubusercontent.com/flisk-sh/maps/places/';
+export async function worldPlaces(url, { fetch = globalThis.fetch, cache = globalThis.caches?.default } = {}) {
+  const path = url.pathname.slice('/places/w/'.length);
+  if (!/^([a-z0-9][a-z0-9-]{1,60}\/)?(index|-?\d{1,2}\.\d_-?\d{1,3}\.\d)\.json$/.test(path)) return json({ error: 'no such place file' }, 404);
+  const key = new Request(`https://maps.flisk.si/cache/places/v1/${path}`);
+  try {
+    const hit = await cache?.match(key);
+    if (hit) return hit;
+  } catch {}
+  let r;
+  try {
+    r = await fetch(PLACES_RAW + path, { headers: { 'user-agent': 'flisk-maps/1.0 (+https://maps.flisk.si)' }, signal: AbortSignal.timeout(8000) });
+  } catch {
+    return json({ error: 'places are not reachable now' }, 502);
+  }
+  if (!r.ok) return json({ error: r.status === 404 ? 'not built yet' : 'places are not reachable now' }, r.status === 404 ? 404 : 502);
+  const out = new Response(await r.text(), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': `public, max-age=${path.endsWith('index.json') ? 3600 : 21600}`, 'access-control-allow-origin': '*' } });
+  try {
+    await cache?.put(key, out.clone());
+  } catch {}
+  return out;
+}
+
 export async function weather(url, { fetch = globalThis.fetch, cache = globalThis.caches?.default } = {}) {
   const lat = Number(url.searchParams.get('lat'));
   const lon = Number(url.searchParams.get('lon'));
@@ -253,6 +278,7 @@ export async function handle(request, env = {}, deps = {}) {
   }
   if (url.pathname === '/api/route') return route(url, deps);
   if (url.pathname === '/api/weather') return weather(url, deps);
+  if (url.pathname.startsWith('/places/w/')) return worldPlaces(url, deps);
   if (url.pathname === '/robots.txt') return new Response('User-agent: *\nAllow: /$\nDisallow: /api/\n', { headers: { 'content-type': 'text/plain' } });
   return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain' } });
 }

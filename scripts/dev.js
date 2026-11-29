@@ -10,9 +10,14 @@ Bun.serve({
   port,
   async fetch(req) {
     const path = new URL(req.url).pathname;
-    if (/^\/[\w.-]+\.(js|css|png|ico)$/.test(path) || /^\/places\/[a-z]+\/[\w.-]+\.json$/.test(path)) {
+    if (/^\/[\w.-]+\.(js|css|png|ico)$/.test(path) || /^\/places\/[a-z]{2,}\/[\w.-]+\.json$/.test(path)) {
       const f = Bun.file(new URL(`.${path}`, pub));
       if (await f.exists()) return new Response(f);
+    }
+    // PLACES_DIR=<a places-world.js output> serves /places/w/ from disk instead of the places branch.
+    if (process.env.PLACES_DIR && /^\/places\/w\/[\w./-]+\.json$/.test(path) && !path.includes('..')) {
+      const f = Bun.file(`${process.env.PLACES_DIR}/${path.slice(10)}`);
+      return (await f.exists()) ? new Response(f, { headers: { 'content-type': 'application/json' } }) : new Response('{}', { status: 404 });
     }
     return handle(req, env, { cache: null, reports });
   },
