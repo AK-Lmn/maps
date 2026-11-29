@@ -5,6 +5,7 @@
   // setting: indoor | mixed (good parts indoors) | outdoor. minAge: the youngest it is for (0 = all ages).
   // dates: a place open only part of the year, { from, to } as YYYY-MM-DD. since: the year it opened.
   // Add a place here with facts from its own website; leave a field out rather than guess it.
+  // logo: false when the site's icon is not the place's own logo; the list then shows an emoji for the kind of place.
   const PLACES = [
     {
       id: 'efteling',
@@ -73,6 +74,7 @@
       dates: { from: '2026-11-27', to: '2027-01-03', label: 'Christmas season' },
       note: 'Seasonal ice rink on the Grote Markt, with an indoor and an outdoor rink and a heated winter pavilion.',
       web: 'https://www.stichtingwinterevents.nl/evenementen/bergs-winterparadijs/',
+      logo: false, // the site's icon is WordPress's own, not the event's
     },
     {
       id: 'kleine-biesbosch',
