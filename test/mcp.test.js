@@ -195,7 +195,7 @@ describe('the rest of the site', () => {
     const r = await handle(new Request('https://maps.flisk.si/'), env, deps);
     expect(r.headers.get('content-security-policy')).toBe(csp('https://search.flisk.si'));
     expect(csp('https://search.flisk.si')).toBe(
-      "default-src 'none'; script-src 'self' 'unsafe-inline' https://unpkg.com https://flisk.si https://flisk.sh; style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; font-src https://fonts.gstatic.com; worker-src blob:; child-src blob:; img-src 'self' data: blob: https:; connect-src 'self' https://search.flisk.si https://unpkg.com https://tiles.openfreemap.org https://server.arcgisonline.com https://analytics.flisk.si https://flisk.sh; frame-src https://search.flisk.si; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+      "default-src 'none'; script-src 'self' 'unsafe-inline' https://unpkg.com https://flisk.si https://flisk.sh; style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; font-src https://fonts.gstatic.com; worker-src blob:; child-src blob:; img-src 'self' data: blob: https:; connect-src 'self' https://search.flisk.si https://unpkg.com https://overpass-api.de https://overpass.private.coffee https://maps.mail.ru https://tiles.openfreemap.org https://server.arcgisonline.com https://analytics.flisk.si https://flisk.sh; frame-src https://search.flisk.si; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
     );
   });
   test('the icon is a real 512x512 PNG', async () => {

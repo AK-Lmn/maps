@@ -175,3 +175,8 @@ details.hours ul{list-style:none;margin:6px 0 0 36px;padding:0;color:#3c4043;fon
 .tpin.off{width:14px;height:14px;background:#9aa0a6}
 .facts{margin:0 16px 10px;padding:12px;border-radius:12px;background:#f8faf8;border:1px solid #e6f4ea}
 .facts p{margin:8px 0 0;font-size:13px;color:#3c4043}.facts .aka{color:#5f6368;font-size:12px}
+
+.trip .segs:not(:has(.seg:nth-child(5))){grid-template-columns:repeat(4,1fr)}
+.trip .from+.segs{margin-bottom:6px}
+.trip h3 small{font-weight:400;color:#5f6368;margin-left:4px}
+.who .spin{display:inline-block;vertical-align:-3px;margin-right:4px}

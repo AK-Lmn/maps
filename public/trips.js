@@ -102,6 +102,7 @@
     ['fairytales', 'Fairy tales'],
     ['playground', 'Playgrounds'],
     ['bowling', 'Bowling'],
+    ['active', 'Climbing & trampolines'],
   ];
 
   const R = 6371;
@@ -130,6 +131,7 @@
     const fits = [];
     const hidden = [];
     for (const p of places) {
+      if (opts.km && opts.from && km(opts.from, p) > opts.km) continue; // outside the radius: not a suggestion, not "left out" either
       const season = inSeason(p, opts.date);
       let why = '';
       if (season === false) why = opts.date < p.dates.from ? `Opens ${day(p.dates.from)}` : `Closed for the season since ${day(p.dates.to)}`;
@@ -140,7 +142,8 @@
       if (why) hidden.push({ ...out, why });
       else fits.push(out);
     }
-    const rank = (p) => (p.seasonal ? 0 : 2) + (wet && p.setting !== 'indoor' ? 1 : 0);
+    // Seasonal first, then (in rain) indoor before partly indoor before not-known; then the hand-checked places, then distance.
+    const rank = (p) => (p.seasonal ? 0 : 10) + (wet ? { indoor: 0, mixed: 1, unknown: 2 }[p.setting] ?? 3 : 0);
     fits.sort((a, b) => rank(a) - rank(b) || (a.km ?? 0) - (b.km ?? 0));
     return { fits, hidden, youngest, people: (opts.adults || 0) + kids.length };
   }
@@ -149,7 +152,8 @@
   function badges(p, weather) {
     const b = [];
     if (p.seasonal) b.push({ text: `${p.dates.label || 'Seasonal'} · until ${day(p.dates.to)}`, tone: 'season' });
-    b.push({ text: { indoor: 'Indoor', mixed: 'Partly indoor', outdoor: 'Outdoor' }[p.setting], tone: p.setting === 'outdoor' && weather !== 'sun' ? 'warn' : 'ok' });
+    if (p.setting === 'unknown') b.push({ text: 'Indoor? Not on the map', tone: weather === 'rain' ? 'warn' : '' });
+    else b.push({ text: { indoor: 'Indoor', mixed: 'Partly indoor', outdoor: 'Outdoor' }[p.setting], tone: p.setting === 'outdoor' && weather !== 'sun' ? 'warn' : 'ok' });
     b.push({ text: p.minAge ? `Ages ${p.minAge}+` : 'All ages', tone: '' });
     if (p.since) b.push({ text: `Since ${p.since}`, tone: '' });
     return b;
@@ -169,7 +173,164 @@
     return best ? best.x : null;
   }
 
-  const api = { PLACES, known, INTERESTS, km, inSeason, recommend, badges, day };
+  // Places from the map (/api/nearby) plus the hand-checked list: a map place that is one of ours takes our facts
+  // (and our name: De Belhamel on the map is De Kleine Biesbosch), the rest come as the map has them.
+  function merge(mapPlaces, places = PLACES) {
+    const ours = new Set();
+    const out = [];
+    for (const m of mapPlaces || []) {
+      const k = known(m, places);
+      if (k) {
+        if (!ours.has(k.id)) out.push({ ...k, checked: true, osm: m.osm });
+        ours.add(k.id);
+      } else out.push(m);
+    }
+    for (const p of places) if (!ours.has(p.id)) out.push({ ...p, checked: true });
+    return out;
+  }
+
+  // ---- real places from the map ----
+  // Playgrounds, indoor play, pools, zoos and petting farms, museums, theme parks, ice rinks, bowling, trampoline parks
+  // and climbing around a point, from OpenStreetMap through Overpass. The page asks Overpass itself (its public server is
+  // for browser tools people use, not for servers), once per area and radius, and keeps the answer for the session.
+  // Each place gets what the rules need from its tags: an interest, indoor/outdoor (or "unknown" when the map does not
+  // say), and min_age when tagged.
+  // The main public server first, then two public mirrors: the main one says "at capacity" at busy hours.
+  const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+  const RADII = [5, 10, 25, 50];
+  const PLAYGROUND_KM = 15; // named playgrounds are many: further than this they are noise
+  const MAX = 600;
+
+  function overpassQuery(lat, lon, km) {
+    const r = km * 1000;
+    const pr = Math.min(km, PLAYGROUND_KM) * 1000;
+    const at = (rad) => `(around:${rad},${lat},${lon})`;
+    return `[out:json][timeout:25];(
+  nwr${at(r)}[leisure~"^(indoor_play|water_park|ice_rink|bowling_alley|trampoline_park|swimming_pool|sports_centre)$"][name];
+  nwr${at(pr)}[leisure=playground][name];
+  nwr${at(r)}[tourism~"^(zoo|theme_park|museum|aquarium)$"][name];
+  );out center tags ${MAX};`;
+  }
+
+  const yes = (v) => v === 'yes' || v === 'true';
+  const has = (s, re) => re.test(String(s || ''));
+
+  // indoor | outdoor | unknown, from the tags the map has.
+  function settingOf(t, fallback) {
+    if (yes(t.indoor) || yes(t.covered) || t.location === 'indoor') return 'indoor';
+    if (t.indoor === 'no' || t.covered === 'no' || t.location === 'outdoor') return 'outdoor';
+    if (has(t.name, /\b(buitenbad|openluchtbad|natuurbad|buitenzwembad|openlucht)\b|klimbos|klimpark|avonturenpark/i)) return 'outdoor';
+    if (has(t.name, /\b(binnen|indoor|overdekt|subtropisch)/i)) return 'indoor';
+    return fallback;
+  }
+
+  // One OSM element -> a day-out place, or null when it is not one (a tennis club, a private pool).
+  function shapeElement(el) {
+    const t = el?.tags || {};
+    const lat = el?.lat ?? el?.center?.lat;
+    const lon = el?.lon ?? el?.center?.lon;
+    if (!t.name || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    if (['private', 'no', 'members'].includes(t.access) || t.swimming_pool === 'private') return null;
+    const sport = String(t.sport || '');
+    let kind;
+    let tag;
+    let setting;
+    switch (t.leisure || '') {
+      case 'indoor_play':
+        [kind, tag, setting] = ['Indoor playground', 'playground', 'indoor'];
+        break;
+      case 'playground':
+        [kind, tag, setting] = has(t.name, /binnenspeel|indoor/i) ? ['Indoor playground', 'playground', 'indoor'] : ['Playground', 'playground', settingOf(t, 'outdoor')];
+        break;
+      case 'swimming_pool':
+        [kind, tag, setting] = ['Swimming pool', 'swimming', settingOf(t, 'unknown')];
+        break;
+      case 'water_park':
+        [kind, tag, setting] = ['Water park', 'swimming', settingOf(t, 'unknown')];
+        break;
+      case 'ice_rink':
+        [kind, tag, setting] = ['Ice rink', 'skating', settingOf(t, yes(t.building) ? 'indoor' : 'unknown')];
+        break;
+      case 'bowling_alley':
+        [kind, tag, setting] = ['Bowling', 'bowling', 'indoor'];
+        break;
+      case 'trampoline_park':
+        [kind, tag, setting] = ['Trampoline park', 'active', 'indoor'];
+        break;
+      case 'sports_centre':
+        // Most sports centres are clubs (tennis, football, gyms). Only the ones a family visits for the day stay.
+        if (has(sport, /swimming/) || has(t.name, /zwembad|\bbad\b|swim/i)) [kind, tag, setting] = ['Swimming pool', 'swimming', settingOf(t, 'indoor')];
+        else if (has(sport, /climbing|bouldering/) || has(t.name, /klimhal|klimcentrum|boulder/i)) [kind, tag, setting] = ['Climbing', 'active', settingOf(t, 'indoor')];
+        else if (has(sport, /\b(9pin|10pin|bowling)\b/) || has(t.name, /bowling/i)) [kind, tag, setting] = ['Bowling', 'bowling', 'indoor'];
+        else if (has(sport, /ice_skating|skating/)) [kind, tag, setting] = ['Ice rink', 'skating', settingOf(t, 'unknown')];
+        else return null;
+        break;
+      default:
+        switch (t.tourism || '') {
+          case 'zoo':
+            [kind, tag, setting] = [t.zoo === 'petting_zoo' || has(t.name, /kinderboerderij/i) ? 'Petting farm' : 'Zoo', 'animals', settingOf(t, 'outdoor')];
+            break;
+          case 'aquarium':
+            [kind, tag, setting] = ['Aquarium', 'animals', 'indoor'];
+            break;
+          case 'museum':
+            [kind, tag, setting] = ['Museum', 'museum', 'indoor'];
+            break;
+          case 'theme_park':
+            [kind, tag, setting] = ['Theme park', 'rides', settingOf(t, 'outdoor')];
+            break;
+          default:
+            return null;
+        }
+    }
+    const min = Number.parseInt(t.min_age, 10);
+    const web = /^https?:\/\//i.test(t.website || t['contact:website'] || '') ? String(t.website || t['contact:website']).slice(0, 300) : '';
+    const osm = `${{ node: 'N', way: 'W', relation: 'R' }[el.type] || ''}${el.id}`;
+    return {
+      id: `osm-${osm}`,
+      name: String(t.name).slice(0, 120),
+      kind,
+      tags: [tag],
+      setting,
+      minAge: Number.isFinite(min) && min >= 0 && min < 99 ? min : 0,
+      lat: Math.round(lat * 1e5) / 1e5,
+      lon: Math.round(lon * 1e5) / 1e5,
+      osm,
+      ...(web ? { web } : {}),
+      ...(t.opening_hours ? { hours: String(t.opening_hours).slice(0, 200) } : {}),
+      ...(t['addr:city'] ? { town: String(t['addr:city']).slice(0, 80) } : {}),
+    };
+  }
+
+  const squash = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const close = (a, b) => Math.abs(a.lat - b.lat) < 0.003 && Math.abs(a.lon - b.lon) < 0.0045; // ~300 m
+
+  // The map often has a pool twice (the building as a sports centre and the basin as a pool): one place per name and spot.
+  function shapeAll(j) {
+    const out = [];
+    for (const el of j?.elements || []) {
+      const p = shapeElement(el);
+      if (!p) continue;
+      const dup = out.find((o) => o.tags[0] === p.tags[0] && close(o, p) && (squash(o.name).includes(squash(p.name)) || squash(p.name).includes(squash(o.name))));
+      if (!dup) out.push(p);
+      else if (dup.setting === 'unknown' && p.setting !== 'unknown') dup.setting = p.setting;
+    }
+    return out;
+  }
+
+  // Places are kept in half-degree tiles (public/places/<region>/<lat>_<lon>.json). cellOf names a point's tile;
+  // cellsAround names every tile a circle of `km` around a point touches.
+  const cellOf = (lat, lon) => `${(Math.floor(lat * 2) / 2).toFixed(1)}_${(Math.floor(lon * 2) / 2).toFixed(1)}`;
+  function cellsAround(lat, lon, radius) {
+    const dLat = radius / 111;
+    const dLon = radius / (111 * Math.max(0.2, Math.cos(rad(lat))));
+    const out = new Set();
+    for (let a = Math.floor((lat - dLat) * 2) / 2; a <= lat + dLat; a += 0.5) for (let o = Math.floor((lon - dLon) * 2) / 2; o <= lon + dLon; o += 0.5) out.add(cellOf(a + 0.01, o + 0.01));
+    return [...out];
+  }
+  const inBox = (b, lat, lon) => !!b && lat >= b[0] && lat <= b[2] && lon >= b[1] && lon <= b[3];
+
+  const api = { PLACES, known, merge, cellOf, cellsAround, inBox, OVERPASS, RADII, overpassQuery, shapeElement, shapeAll, INTERESTS, km, inSeason, recommend, badges, day };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.FliskTrips = api;
 })(typeof self !== 'undefined' ? self : this);

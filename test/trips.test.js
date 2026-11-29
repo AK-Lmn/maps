@@ -76,3 +76,75 @@ describe('/api/weather', () => {
     expect(h).toContain('<script src="/trips.js"></script>');
   });
 });
+
+describe('real places from the map', () => {
+  const { shapeElement, shapeAll, overpassQuery } = T;
+  const el = (tags, id = 1, type = 'node', lat = 51.7, lon = 4.7) => ({ type, id, lat, lon, tags });
+  test('pools: covered is indoor, an outdoor pool is outdoor, a private pool is not a day out', () => {
+    expect(shapeElement(el({ leisure: 'swimming_pool', name: 'De Wellen', covered: 'yes' }))).toMatchObject({ kind: 'Swimming pool', tags: ['swimming'], setting: 'indoor', osm: 'N1' });
+    expect(shapeElement(el({ leisure: 'swimming_pool', name: 'Wantijbad', covered: 'no' })).setting).toBe('outdoor');
+    expect(shapeElement(el({ leisure: 'swimming_pool', name: 'Zwembad X' })).setting).toBe('unknown');
+    expect(shapeElement(el({ leisure: 'swimming_pool', name: 'Tuin', access: 'private' }))).toBeNull();
+  });
+  test('sports centres: a pool or climbing hall stays, a tennis club does not', () => {
+    expect(shapeElement(el({ leisure: 'sports_centre', name: 'De Hoge Devel', sport: 'swimming' }))).toMatchObject({ tags: ['swimming'], setting: 'indoor' });
+    expect(shapeElement(el({ leisure: 'sports_centre', name: 'Klimbos Oosterhout', sport: 'climbing' })).setting).toBe('outdoor');
+    expect(shapeElement(el({ leisure: 'sports_centre', name: 'Tennisclub', sport: 'tennis' }))).toBeNull();
+  });
+  test('indoor play, playgrounds, petting farms, ages', () => {
+    expect(shapeElement(el({ leisure: 'indoor_play', name: 'Monkey Town' }))).toMatchObject({ kind: 'Indoor playground', setting: 'indoor' });
+    expect(shapeElement(el({ leisure: 'playground', name: 'Speeltuin West' })).setting).toBe('outdoor');
+    expect(shapeElement(el({ tourism: 'zoo', zoo: 'petting_zoo', name: 'Kinderboerderij' })).kind).toBe('Petting farm');
+    expect(shapeElement(el({ leisure: 'trampoline_park', name: 'Jump', min_age: '4' })).minAge).toBe(4);
+    expect(shapeElement(el({ leisure: 'playground' }))).toBeNull();
+  });
+  test('a pool tagged twice (building and basin) is one place', () => {
+    const j = { elements: [el({ leisure: 'sports_centre', name: 'Zwembad De Lockhorst', sport: 'swimming' }, 1, 'way'), el({ leisure: 'swimming_pool', name: 'De Lockhorst' }, 2, 'way', 51.7005, 4.7005)] };
+    expect(shapeAll(j)).toHaveLength(1);
+  });
+  test('playgrounds are asked for nearby only, the rest in the whole radius', () => {
+    const q = overpassQuery(51.7, 4.7, 50);
+    expect(q).toContain('around:50000,51.7,4.7)[leisure~');
+    expect(q).toContain('around:15000,51.7,4.7)[leisure=playground]');
+  });
+  test('a map place that is one of ours takes our facts and name', () => {
+    const m = shapeElement(el({ leisure: 'playground', name: 'Recreatieparadijs De Belhamel' }, 9, 'node', 51.71017, 4.71291));
+    const all = T.merge([m, shapeElement(el({ leisure: 'indoor_play', name: 'Monkey Town' }))]);
+    expect(all.find((p) => p.id === 'kleine-biesbosch')).toMatchObject({ checked: true, osm: 'N9', setting: 'mixed' });
+    expect(all.filter((p) => p.id === 'kleine-biesbosch')).toHaveLength(1);
+    expect(all.some((p) => p.name === 'Monkey Town')).toBe(true);
+  });
+  test('places outside the radius are not suggested; rain ranks indoor before not-known', () => {
+    const places = T.merge([shapeElement(el({ leisure: 'swimming_pool', name: 'Far pool', covered: 'yes' }, 3, 'node', 52.5, 4.7)), shapeElement(el({ leisure: 'swimming_pool', name: 'Unknown pool' }, 4)), shapeElement(el({ leisure: 'swimming_pool', name: 'Covered pool', covered: 'yes' }, 5, 'node', 51.65, 4.7))]);
+    const r = T.recommend({ ...base, km: 25, weather: 'rain', want: ['swimming'] }, places);
+    expect(r.fits.map((p) => p.name)).not.toContain('Far pool');
+    expect(r.fits.findIndex((p) => p.name === 'Covered pool')).toBeLessThan(r.fits.findIndex((p) => p.name === 'Unknown pool'));
+  });
+});
+
+test('the page may ask Overpass, and nothing else new', () => {
+  const { csp } = require('../src/index.js');
+  expect(csp('https://s')).toContain("connect-src 'self' https://s https://unpkg.com https://overpass-api.de https://overpass.private.coffee https://maps.mail.ru https://tiles.openfreemap.org");
+});
+
+describe('place tiles', () => {
+  test('a point is in one half-degree tile, named by its corner', () => {
+    expect(T.cellOf(51.71, 4.71)).toBe('51.5_4.5');
+    expect(T.cellOf(52.0, 5.0)).toBe('52.0_5.0');
+  });
+  test('a circle near a tile corner touches every tile it reaches, and no more', () => {
+    expect(T.cellsAround(51.71, 4.71, 5).sort()).toEqual(['51.5_4.5']);
+    expect(T.cellsAround(51.98, 4.98, 10).sort()).toEqual(['51.5_4.5', '51.5_5.0', '52.0_4.5', '52.0_5.0']);
+    expect(T.cellsAround(51.71, 4.71, 50).length).toBeGreaterThanOrEqual(6);
+  });
+  test('the built tiles, when present, cover their region and hold shaped places', async () => {
+    const { existsSync, readFileSync } = require('node:fs');
+    const at = new URL('../public/places/nl/index.json', import.meta.url);
+    if (!existsSync(at)) return;
+    const idx = JSON.parse(readFileSync(at, 'utf8'));
+    expect(T.inBox(idx.bbox, 51.71, 4.71)).toBe(true);
+    const tile = JSON.parse(readFileSync(new URL(`../public/places/nl/${T.cellOf(51.71, 4.71)}.json`, import.meta.url), 'utf8'));
+    expect(tile.some((p) => p.name === 'Recreatieparadijs De Belhamel')).toBe(true);
+    for (const p of tile) expect(['indoor', 'outdoor', 'unknown']).toContain(p.setting);
+  });
+});
